@@ -55,6 +55,18 @@ public sealed class TelemetryRingBuffer
         ArgumentNullException.ThrowIfNull(frame);
         lock (_gate)
         {
+            // 对超过最近 15 帧的历史帧做轻量摘要压缩（仅保留 Top 25 高负载进程与 Top 15 应用组），
+            // 兼顾 60 秒尖峰回放证据完整度与 24 小时低内存预算（≤ 150 MiB）。
+            if (_count >= 15)
+            {
+                var compactIdx = (_writeIndex - 15 + _slots.Length) % _slots.Length;
+                var old = _slots[compactIdx];
+                if (old is not null && old.Processes.Count > 25)
+                {
+                    _slots[compactIdx] = CompactFrame(old);
+                }
+            }
+
             _slots[_writeIndex] = frame;
             _writeIndex = (_writeIndex + 1) % _slots.Length;
             if (_count < _slots.Length)
@@ -62,6 +74,17 @@ public sealed class TelemetryRingBuffer
                 _count++;
             }
         }
+    }
+
+    private static TelemetryFrame CompactFrame(TelemetryFrame frame)
+    {
+        var topProcs = frame.Processes.Count <= 25
+            ? frame.Processes
+            : frame.Processes.Take(25).ToList();
+        var topGroups = frame.AppGroups.Count <= 15
+            ? frame.AppGroups
+            : frame.AppGroups.Take(15).ToList();
+        return frame with { Processes = topProcs, AppGroups = topGroups };
     }
 
     /// <summary>

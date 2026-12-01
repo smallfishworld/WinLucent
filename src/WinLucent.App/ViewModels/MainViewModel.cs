@@ -88,8 +88,21 @@ public sealed class MainViewModel : ObservableObject
     // 状态栏提示
     private string _bannerMessage = "就绪（标准用户权限运行，无 UAC 提权）";
 
-    public ObservableCollection<AppProcessGroup> AppGroups { get; } = [];
-    public ObservableCollection<ProcessSample> FlatProcesses { get; } = [];
+    private IReadOnlyList<AppProcessGroup> _appGroups = Array.Empty<AppProcessGroup>();
+    private IReadOnlyList<ProcessSample> _flatProcesses = Array.Empty<ProcessSample>();
+
+    public IReadOnlyList<AppProcessGroup> AppGroups
+    {
+        get => _appGroups;
+        private set => SetProperty(ref _appGroups, value);
+    }
+
+    public IReadOnlyList<ProcessSample> FlatProcesses
+    {
+        get => _flatProcesses;
+        private set => SetProperty(ref _flatProcesses, value);
+    }
+
     public ObservableCollection<DiagnosticFinding> DiagnosticFindings { get; } = [];
     public ObservableCollection<CleanupCategoryItemViewModel> CleanupCategories { get; } = [];
     public ObservableCollection<StartupItem> StartupItems { get; } = [];
@@ -109,6 +122,10 @@ public sealed class MainViewModel : ObservableObject
             if (SetProperty(ref _isAppGroupedView, value))
             {
                 OnPropertyChanged(nameof(IsFlatProcessView));
+                if (_sampler.RingBuffer.Latest is { } latest)
+                {
+                    ApplyFrameToUi(latest);
+                }
             }
         }
     }
@@ -200,7 +217,15 @@ public sealed class MainViewModel : ObservableObject
         _isMinimized = minimized;
         _sampler.SetMinimized(minimized);
 
-        if (!minimized && _sampler.RingBuffer.Latest is { } latest)
+        if (minimized)
+        {
+            _dispatcher.BeginInvoke(() =>
+            {
+                AppGroups = Array.Empty<AppProcessGroup>();
+                FlatProcesses = Array.Empty<ProcessSample>();
+            });
+        }
+        else if (_sampler.RingBuffer.Latest is { } latest)
         {
             _dispatcher.BeginInvoke(() => ApplyFrameToUi(latest));
         }
@@ -230,16 +255,13 @@ public sealed class MainViewModel : ObservableObject
 
         if (SelectedTabIndex == 0)
         {
-            AppGroups.Clear();
-            foreach (var g in frame.AppGroups.Take(80))
+            if (IsAppGroupedView)
             {
-                AppGroups.Add(g);
+                AppGroups = frame.AppGroups.Count <= 60 ? frame.AppGroups : frame.AppGroups.Take(60).ToList();
             }
-
-            FlatProcesses.Clear();
-            foreach (var p in frame.Processes.Take(120))
+            else
             {
-                FlatProcesses.Add(p);
+                FlatProcesses = frame.Processes.Count <= 80 ? frame.Processes : frame.Processes.Take(80).ToList();
             }
         }
     }

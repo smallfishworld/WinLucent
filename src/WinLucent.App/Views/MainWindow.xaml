@@ -77,6 +77,9 @@
                               AutoGenerateColumns="False"
                               IsReadOnly="True"
                               CanUserAddRows="False"
+                              EnableRowVirtualization="True"
+                              VirtualizingPanel.IsVirtualizing="True"
+                              VirtualizingPanel.VirtualizationMode="Recycling"
                               RowDetailsVisibilityMode="VisibleWhenSelected">
                         <DataGrid.Columns>
                             <DataGridTextColumn Header="应用名称" Binding="{Binding DisplayName}" Width="2*" />
@@ -123,7 +126,10 @@
                               ItemsSource="{Binding FlatProcesses}"
                               AutoGenerateColumns="False"
                               IsReadOnly="True"
-                              CanUserAddRows="False">
+                              CanUserAddRows="False"
+                              EnableRowVirtualization="True"
+                              VirtualizingPanel.IsVirtualizing="True"
+                              VirtualizingPanel.VirtualizationMode="Recycling">
                         <DataGrid.Columns>
                             <DataGridTextColumn Header="PID" Binding="{Binding Pid}" Width="75" />
                             <DataGridTextColumn Header="进程名" Binding="{Binding ProcessName}" Width="1.5*" />
