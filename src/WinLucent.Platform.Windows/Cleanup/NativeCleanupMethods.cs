@@ -16,6 +16,7 @@ internal static unsafe partial class NativeCleanupMethods
 
     public const uint FileAttributeReadOnly = 0x00000001;
     public const uint FileAttributeDirectory = 0x00000010;
+    public const uint FileAttributeNormal = 0x00000080;
     public const uint FileAttributeReparsePoint = 0x00000400;
     public const uint FileFlagOpenReparsePoint = 0x00200000;
     public const uint FileFlagBackupSemantics = 0x02000000;
@@ -31,6 +32,7 @@ internal static unsafe partial class NativeCleanupMethods
 
     public const uint FileDispositionFlagDelete = 0x00000001;
     public const uint FileDispositionFlagPosixSemantics = 0x00000002;
+    public const uint FileDispositionFlagIgnoreReadOnly = 0x00000010;
 
     public const int ErrorSharingViolation = 32;
     public const int ErrorLockViolation = 33;

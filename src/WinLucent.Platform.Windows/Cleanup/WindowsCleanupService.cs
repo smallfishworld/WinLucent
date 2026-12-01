@@ -509,11 +509,18 @@ public sealed unsafe class WindowsCleanupService : ICleanupService
                 return false;
             }
 
-            // 若文件带只读属性，在同一已验证句柄上清除只读位
+            // 若文件带只读属性，在同一已验证句柄上清除只读位（注意属性清零时须设为 FILE_ATTRIBUTE_NORMAL）
             if ((basic.FileAttributes & NativeCleanupMethods.FileAttributeReadOnly) != 0)
             {
-                var updatedBasic = basic;
-                updatedBasic.FileAttributes &= ~NativeCleanupMethods.FileAttributeReadOnly;
+                var clearedAttrs = basic.FileAttributes & ~NativeCleanupMethods.FileAttributeReadOnly;
+                var updatedBasic = new NativeCleanupMethods.FileBasicInfo
+                {
+                    CreationTime = 0,
+                    LastAccessTime = 0,
+                    LastWriteTime = 0,
+                    ChangeTime = 0,
+                    FileAttributes = clearedAttrs == 0 ? NativeCleanupMethods.FileAttributeNormal : clearedAttrs
+                };
                 if (!NativeCleanupMethods.SetFileInformationByHandle(
                         handle,
                         NativeCleanupMethods.FileBasicInfoClass,
@@ -525,10 +532,12 @@ public sealed unsafe class WindowsCleanupService : ICleanupService
                 }
             }
 
-            // 在同一句柄上提交 POSIX 语义删除，失败时回退至标准 FileDispositionInfo
+            // 在同一句柄上提交 POSIX 语义删除（含 IgnoreReadOnly），失败时逐级回退
             var dispEx = new NativeCleanupMethods.FileDispositionInfoEx
             {
-                Flags = NativeCleanupMethods.FileDispositionFlagDelete | NativeCleanupMethods.FileDispositionFlagPosixSemantics
+                Flags = NativeCleanupMethods.FileDispositionFlagDelete
+                      | NativeCleanupMethods.FileDispositionFlagPosixSemantics
+                      | NativeCleanupMethods.FileDispositionFlagIgnoreReadOnly
             };
 
             if (!NativeCleanupMethods.SetFileInformationByHandle(
@@ -537,15 +546,23 @@ public sealed unsafe class WindowsCleanupService : ICleanupService
                     &dispEx,
                     (uint)sizeof(NativeCleanupMethods.FileDispositionInfoEx)))
             {
-                var disp = new NativeCleanupMethods.FileDispositionInfo { DeleteFile = 1 };
+                dispEx.Flags = NativeCleanupMethods.FileDispositionFlagDelete | NativeCleanupMethods.FileDispositionFlagPosixSemantics;
                 if (!NativeCleanupMethods.SetFileInformationByHandle(
                         handle,
-                        NativeCleanupMethods.FileDispositionInfoClass,
-                        &disp,
-                        (uint)sizeof(NativeCleanupMethods.FileDispositionInfo)))
+                        NativeCleanupMethods.FileDispositionInfoExClass,
+                        &dispEx,
+                        (uint)sizeof(NativeCleanupMethods.FileDispositionInfoEx)))
                 {
-                    skipReason = MapWin32ErrorToSkipReason(Marshal.GetLastWin32Error());
-                    return false;
+                    var disp = new NativeCleanupMethods.FileDispositionInfo { DeleteFile = 1 };
+                    if (!NativeCleanupMethods.SetFileInformationByHandle(
+                            handle,
+                            NativeCleanupMethods.FileDispositionInfoClass,
+                            &disp,
+                            (uint)sizeof(NativeCleanupMethods.FileDispositionInfo)))
+                    {
+                        skipReason = MapWin32ErrorToSkipReason(Marshal.GetLastWin32Error());
+                        return false;
+                    }
                 }
             }
 
