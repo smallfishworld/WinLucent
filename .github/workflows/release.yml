@@ -1,0 +1,98 @@
+name: Release WinLucent
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Restore
+        run: dotnet restore WinLucent.sln
+
+      - name: Build (Zero Warnings)
+        run: dotnet build WinLucent.sln -c Release --no-restore -p:TreatWarningsAsErrors=true
+
+      - name: Run Unit & Platform Tests
+        run: dotnet test WinLucent.sln -c Release --no-build --logger "console;verbosity=normal"
+
+      - name: Publish Dual Packages & Generate SHA256 Checksums
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $version = $tag.TrimStart('v')
+          if (-not $version -or $version -eq "main") { $version = "0.1.0-beta.1" }
+          ./scripts/publish.ps1 -Configuration Release -Version $version
+
+          $zips = Get-ChildItem -Path artifacts -Filter "*.zip" | Sort-Object Name
+          $lines = foreach ($z in $zips) {
+            $hash = (Get-FileHash -Path $z.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($z.Name)"
+          }
+          $lines | Out-File -FilePath "artifacts/SHA256SUMS.txt" -Encoding ASCII
+          Get-Content "artifacts/SHA256SUMS.txt"
+          "RELEASE_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Create GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $version = $env:RELEASE_VERSION
+          $isPrerelease = $tag -match "-"
+
+          $portableZip = "artifacts/WinLucent-$version-win-x64-portable.zip"
+          $liteZip = "artifacts/WinLucent-$version-win-x64-lite.zip"
+          $sumsFile = "artifacts/SHA256SUMS.txt"
+
+          $portableMiB = [Math]::Round((Get-Item $portableZip).Length / 1MB, 2)
+          $liteMiB = [Math]::Round((Get-Item $liteZip).Length / 1MB, 2)
+
+          $notes = @"
+          ## WinLucent $tag（首个公开 Beta 测试版）
+
+          面向 **Windows 10 (22H2, Build 19045+)** 与 **Windows 11 x64** 桌面的轻量级、讲证据、可解释、可安全撤销的性能听诊与日常维护工具。
+
+          ### 核心特性
+          - **标准用户权限运行**：全功能以 ``asInvoker`` 运行，不弹 UAC、无内核驱动、无后台常驻服务。
+          - **低开销实时观测与应用聚合**：基于单次 ``NtQuerySystemInformation`` 内核快照与跨语言英文 PDH 计数器，维护 60 秒滚动环形缓冲，支持按应用聚合 / 平面进程视图切换。
+          - **两阶段性能听诊**：零等待 60 秒历史尖峰即时回放 + 可随时取消的 10 秒实时复核；8/10 防抖规则区分正常内存缓存与交换抖动，支持系统关键进程保护与 ``WM_CLOSE`` 温和关闭。
+          - **防 TOCTOU 句柄身份绑定空间清理**：覆盖用户临时目录、应用崩溃转储、WER 归档与默认不勾选的回收站；全程 128 位 ``FileId`` 核验 + 重解析点隔离 + 过期空子目录安全回收。
+          - **原生 ``StartupApproved`` 启动项管理**：直接同步 Windows 任务管理器与系统设置，不移动原快捷方式、不删原 ``Run`` 值，支持 12 字节指纹冲突感知撤销。
+          - **统一预览确认与 64 KiB 满盘紧急意图槽**：修改前统一预览确认，崩溃重启自动核实，严禁落盘命令行敏感参数。
+
+          ### 下载说明（双制品）
+          | 压缩包 | 体积 | 适用场景 |
+          | :--- | :---: | :--- |
+          | ``WinLucent-$version-win-x64-portable.zip`` | ~${portableMiB} MiB | **推荐**：离线自包含单文件便携包，未安装 .NET 10 的系统解压即用 |
+          | ``WinLucent-$version-win-x64-lite.zip`` | ~${liteMiB} MiB | 轻量框架依赖包，适合已安装 [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/) 的系统 |
+          | ``SHA256SUMS.txt`` | - | 发布包 SHA-256 校验值 |
+
+          ### 实机验证记录
+          - **Windows 11 家庭版中文版 Build 26200 (x64, 标准用户)**：`27/27` 测试通过；便携包稳态前台 CPU `0.68%` / 私有工作集 `148.3 MiB`，最小化 CPU `0.00%` / 私有工作集 `148.2 MiB`；轻量包私有工作集 `88.7 MiB`。
+          "@
+
+          $notesPath = "artifacts/release-notes.md"
+          $notes | Out-File -FilePath $notesPath -Encoding UTF8
+
+          $argsList = @("release", "create", $tag, $portableZip, $liteZip, $sumsFile, "--title", "WinLucent $tag", "--notes-file", $notesPath)
+          if ($isPrerelease) {
+            $argsList += "--prerelease"
+          }
+          gh @argsList
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

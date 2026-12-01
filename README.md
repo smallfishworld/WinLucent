@@ -1,6 +1,8 @@
-# WinLucent (v0.1)
+# WinLucent (v0.1.0-beta.1)
 
 **WinLucent** 是一款面向 **Windows 10 (22H2, Build 19045+)** 与 **Windows 11 x64** 桌面的轻量级、讲证据、可解释、可安全撤销的性能听诊与日常维护工具。
+
+> 首个 Beta 预发布包可在 [GitHub Releases](https://github.com/smallfishworld/WinLucent/releases) 下载（提供离线自包含 `portable.zip` 与 `< 1 MiB` 框架依赖 `lite.zip`）。
 
 ## 核心设计原则
 
