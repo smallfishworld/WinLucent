@@ -1,0 +1,22 @@
+# macOS / OS metadata
+.DS_Store
+Thumbs.db
+
+# .NET / Visual Studio / Rider build & user artifacts
+[Bb]in/
+[Oo]bj/
+[Ll]og/
+[Ll]ogs/
+[Tt]est[Rr]esult*/
+publish/
+artifacts/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+.vs/
+.idea/
+*.nupkg
+*.snupkg
+project.lock.json
+project.fragment.lock.json

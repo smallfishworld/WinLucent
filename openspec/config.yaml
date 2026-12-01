@@ -1,32 +1,33 @@
 schema: spec-driven
 
-# Project context (optional)
-# Add only constraints that should guide OpenSpec artifacts and workflows.
-# Include constraints an agent cannot infer by reading the code.
-# Keep general project documentation and discoverable codebase facts out.
-# Example:
-#   context: |
-#     Designs and tasks must cover Windows, macOS, and Linux
-#     Write all artifacts in Spanish
+context: |
+  WinBoost 是面向 Windows 10 (22H2+) 与 Windows 11 x64 桌面的轻量级、讲证据、可解释、可安全撤销的性能听诊与日常维护工具。
+  核心工程与产品红线：
+  1. 权限边界：GUI 与 v0.1 全部功能必须以标准用户权限（Standard User / Medium Integrity）正常运行，不弹 UAC，不安装内核驱动或常驻系统服务。
+  2. 诚实与基于证据：拒绝伪科学优化（不做注册表清理、不强行调用 EmptyWorkingSet 制造虚假内存释放、不做虚假健康打分）。所有诊断结论必须给出实测指标、采样窗口和触发依据；缺失或无权限的数据必须显式标记状态，绝不当作 0。
+  3. 安全与系统互操作优先：修改类操作必须经过“预览 -> 确认 -> 预写意图日志 -> 执行 -> 实测校验”闭环。文件删除必须在句柄级别绑定文件身份（防止 TOCTOU 与重解析点穿越）；启动项开关必须优先对接 Windows 原生 StartupApproved 注册表机制，与任务管理器及系统设置保持双向兼容，避免移动用户原文件造成孤儿文件。
+  4. 技术栈与资源预算：采用 C# / .NET 10 (net10.0-windows) + WPF (Fluent 主题) + MVVM，底层采集与安全文件操作采用显式 Win32 P/Invoke。前台与最小化运行时平均 CPU 占用均须低于全机逻辑处理器容量的 2%，私有工作集不超过 150 MiB，24 小时最小化长跑无内存泄漏。
+  5. 隐私保护：日志与操作历史保存在当前用户本地数据目录，严禁记录文件内容、命令行敏感参数/凭据或浏览记录。
 
-# Per-artifact rules (optional)
-# Add custom rules for specific artifacts.
-# Example:
-#   rules:
-#     proposal:
-#       - Keep proposals under 500 words
-#       - Always state what is out of scope
-#     tasks:
-#       - Break tasks into chunks of max 2 hours
+rules:
+  proposal:
+    - 使用简体中文编写，明确区分 v0.1 核心范围与显式非目标（Out of Scope）
+    - 清晰说明关键产品与架构权衡（如双发布包策略、60秒回放+实时复核、原生 StartupApproved 互操作）
+  specs:
+    - 使用简体中文编写描述与场景，规范关键词保持标准大写（SHALL / MUST / GIVEN / WHEN / THEN / AND）
+    - 按职责拆分为独立能力模块（runtime-shell、telemetry、diagnostics、cleanup、startup、action-journal），不在业务 Requirement 中硬编码非必要的内部类名
+    - 每个 Requirement 至少包含一个可测试、边界清晰的 Scenario（覆盖正常路径与权限不足/并发变更/磁盘满等异常边界）
+  design:
+    - 使用简体中文编写，详细定义模块分层、Win32 API 契约、数据结构与并发/恢复状态机
+    - 必须覆盖防 TOCTOU 句柄删除协议、系统进程信息零拷贝/低开销采样、StartupApproved 二进制格式与预分配紧急日志槽机制
+  tasks:
+    - 使用简体中文编写，按可独立验证的里程碑拆分任务，每项任务粒度清晰且包含对应的单测或冒烟验证要求
 
-# Per-operation guidance (optional)
-# Add advisory guidance for how apply and archive work should be conducted.
-# This is separate from artifact rules above.
-# Example:
-#   operations:
-#     apply:
-#       guidance:
-#         - Keep test summaries concise
-#     archive:
-#       guidance:
-#         - Summarize the archive outcome before finishing
+operations:
+  apply:
+    guidance:
+      - 严格遵循 design.md 中定义的 Win32 安全边界，严禁使用基于路径的 File.Delete 替代句柄身份绑定删除
+      - 每完成一个核心服务模块须编写对应的单元测试，确保非管理员环境下的权限异常可优雅降级
+  archive:
+    guidance:
+      - 归档前运行 openspec validate --all 确认主规范与变更规范格式完整无误
