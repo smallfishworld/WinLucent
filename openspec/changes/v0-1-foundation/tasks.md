@@ -1,22 +1,22 @@
-# Tasks: WinBoost v0.1 实施任务清单
+# Tasks: WinLucent v0.1 实施任务清单
 
 ## 1. 解决方案骨架与运行基线（`runtime-shell`）
 
-- [ ] 1.1 创建 `WinBoost.sln` 及四层工程（`WinBoost.Core`、`WinBoost.Platform.Windows`、`WinBoost.App`、`WinBoost.Tests`），配置 `net10.0-windows10.0.19041.0`、`Nullable` 与 `AllowUnsafeBlocks`（仅平台互操作层），运行 `dotnet build` 验证零警告编译通过
+- [ ] 1.1 创建 `WinLucent.sln` 及四层工程（`WinLucent.Core`、`WinLucent.Platform.Windows`、`WinLucent.App`、`WinLucent.Tests`），配置 `net10.0-windows10.0.19041.0`、`Nullable` 与 `AllowUnsafeBlocks`（仅平台互操作层），运行 `dotnet build` 验证零警告编译通过
 - [ ] 1.2 配置 `app.manifest` 声明 `asInvoker` 标准用户执行级别与高 DPI 感知，实现启动时 Windows 构建号（≥ 19045）与 x64 架构门禁检查，并通过单元测试覆盖构建号判定边界
 - [ ] 1.3 编写双制品发布脚本与 GitHub Actions CI 工作流（产出 `portable` 自包含单文件压缩包与 `lite` 轻量框架依赖包并运行全量测试），本地或 CI 执行发布命令验证两类 ZIP 包生成完整且 `lite` 包体积小于 5 MiB
 
 ## 2. 统一操作协调器与防死锁预分配日志（`action-journal`）
 
-- [ ] 2.1 在 `WinBoost.Core` 定义统一预览模型、操作意图状态机与隐私脱敏规则，实现 `ActionCoordinator` 全局 `SemaphoreSlim(1,1)` 串行调度，并通过并发提交单元测试验证任务严格串行及取消预览零副作用
+- [ ] 2.1 在 `WinLucent.Core` 定义统一预览模型、操作意图状态机与隐私脱敏规则，实现 `ActionCoordinator` 全局 `SemaphoreSlim(1,1)` 串行调度，并通过并发提交单元测试验证任务严格串行及取消预览零副作用
 - [ ] 2.2 实现 `history.jsonl` 追加存储与 `64 KiB` 预分配紧急意图槽 `emergency-intent.slot`（首次初始化落盘分配物理块），编写模拟 `ERROR_DISK_FULL` 故障注入单元测试，验证非清理修改被阻断而空间清理可自动切换至紧急槽完成记录与归档
 - [ ] 2.3 实现启动时中断恢复协调器（扫描未完成 `Pending` 记录并按目标核实器回写 `Completed` / `NotApplied` / `VerificationRequired`）与命令行参数脱敏过滤，通过崩溃残留日志模拟单测验证恢复状态与零敏感参数泄露
 
 ## 3. 低开销遥测采样引擎与应用聚合（`telemetry`）
 
-- [ ] 3.1 在 `WinBoost.Platform.Windows` 基于 `[LibraryImport]` 实现 `NtQuerySystemInformation(SystemProcessInformation)` 复用缓冲区快照采集、`GetSystemTimes`、`GlobalMemoryStatusEx`、`GetPerformanceInfo` 与 `GetDiskFreeSpaceExW`，在 Windows 环境运行集成测试验证可免管理员读取系统指标与全机进程私有工作集及磁盘 I/O 增量
+- [ ] 3.1 在 `WinLucent.Platform.Windows` 基于 `[LibraryImport]` 实现 `NtQuerySystemInformation(SystemProcessInformation)` 复用缓冲区快照采集、`GetSystemTimes`、`GlobalMemoryStatusEx`、`GetPerformanceInfo` 与 `GetDiskFreeSpaceExW`，在 Windows 环境运行集成测试验证可免管理员读取系统指标与全机进程私有工作集及磁盘 I/O 增量
 - [ ] 3.2 实现基于 `PdhAddEnglishCounterW` 的跨语言硬缺页率与系统卷吞吐计数器封装，编写计数器不可用/报错模拟单测，验证单项失败标记为 `Unavailable` 且不影响其余指标更新
-- [ ] 3.3 在 `WinBoost.Core` 实现固定 120 槽位 `TelemetryRingBuffer`（记录单调时间戳、实测间隔与前后台/休眠粒度标识）与进程按应用聚合器（含当前会话可执行路径与版本描述缓存），通过单元测试验证 60 秒窗口截取、5 秒降频断层隔离与多子进程汇总计算准确性
+- [ ] 3.3 在 `WinLucent.Core` 实现固定 120 槽位 `TelemetryRingBuffer`（记录单调时间戳、实测间隔与前后台/休眠粒度标识）与进程按应用聚合器（含当前会话可执行路径与版本描述缓存），通过单元测试验证 60 秒窗口截取、5 秒降频断层隔离与多子进程汇总计算准确性
 
 ## 4. 两阶段性能听诊与安全处置（`diagnostics`）
 

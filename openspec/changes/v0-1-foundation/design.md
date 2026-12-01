@@ -1,8 +1,8 @@
-# Design: WinBoost v0.1 工程架构与底层协议设计
+# Design: WinLucent v0.1 工程架构与底层协议设计
 
 ## Context
 
-WinBoost 从零构建首个桌面版本（背景动机见 `proposal.md - Why`）。应用必须在标准用户权限（Medium Integrity，无 UAC、无内核驱动、无后台常驻服务）下，同时满足三项看似冲突的工程约束：
+WinLucent 从零构建首个桌面版本（背景动机见 `proposal.md - Why`）。应用必须在标准用户权限（Medium Integrity，无 UAC、无内核驱动、无后台常驻服务）下，同时满足三项看似冲突的工程约束：
 1. **数据完整度与跨语言稳健性**：在中文及多语言 Windows 10 (19045+) / Windows 11 系统上稳定读取系统提交内存、硬缺页率、进程私有工作集及进程级磁盘 I/O，不受本地化计数器名称或高权限进程 `ACCESS_DENIED` 拖累。
 2. **严苛的系统开销上限**：前台每秒刷新、后台最小化每 5 秒刷新且运行 24 小时，平均 CPU < 2%（归一化）、私有工作集 ≤ 150 MiB、长跑内存增量 ≤ 30 MiB。
 3. **极端边界下的安全性与可恢复性**：防止符号链接/目录联接穿越和检查与删除之间的竞态（TOCTOU），避免免安装目录被删后遗留孤儿启动项文件，并解决系统盘 0 字节满盘时“写不了操作日志所以不让清盘”的死锁。
@@ -24,18 +24,18 @@ WinBoost 从零构建首个桌面版本（背景动机见 `proposal.md - Why`）
 
 ```text
 +-------------------------------------------------------------------+
-| WinBoost.App (net10.0-windows, WPF Fluent Theme, MVVM ViewModels) |
+| WinLucent.App (net10.0-windows, WPF Fluent Theme, MVVM ViewModels) |
 +---------------------------------+---------------------------------+
                                   |
                                   v
 +-------------------------------------------------------------------+
-| WinBoost.Core (纯领域模型、环形缓冲、听诊规则引擎、统一操作状态机) |
+| WinLucent.Core (纯领域模型、环形缓冲、听诊规则引擎、统一操作状态机) |
 |   仅依赖接口抽象 (ITelemetryProvider, IFileCleaner, IStartupStore) |
 +---------------------------------+---------------------------------+
                                   ^
                                   | 实现平台契约
 +-------------------------------------------------------------------+
-| WinBoost.Platform.Windows (CsWin32 / LibraryImport 显式 P/Invoke) |
+| WinLucent.Platform.Windows (CsWin32 / LibraryImport 显式 P/Invoke) |
 |   NT 快照、PDH 英文计数器、句柄级删除、StartupApproved、WinTrust   |
 +-------------------------------------------------------------------+
 ```
@@ -74,7 +74,7 @@ WinBoost 从零构建首个桌面版本（背景动机见 `proposal.md - Why`）
   - 采样时通过 `GetForegroundWindow()` + `GetWindowThreadProcessId()` 记录当前用户正在交互的前台窗口所属 PID（及其同应用组）。
   - 在 10 帧评估窗口中，统计非前台焦点进程单帧 CPU 达到 `>= (0.90 / LogicalProcessorCount)` 的帧数；若 `>= 8` 帧，触发「后台单进程持续高占用」，折算展示其占用的等效逻辑核心数（如 `约 1.8 核持续满载`）。
 - **温和关闭应用窗口的安全边界**：
-  - 仅当目标进程满足：`SessionId == CurrentSessionId`、能以当前用户权限打开、拥有可见主窗口句柄（`MainWindowHandle != 0`），且不在保护名单（`explorer.exe`、`dwm.exe`、`csrss.exe`、`svchost.exe`、`MsMpEng.exe`、WinBoost 自身进程）内时，才暴露「温和请求关闭」操作。
+  - 仅当目标进程满足：`SessionId == CurrentSessionId`、能以当前用户权限打开、拥有可见主窗口句柄（`MainWindowHandle != 0`），且不在保护名单（`explorer.exe`、`dwm.exe`、`csrss.exe`、`svchost.exe`、`MsMpEng.exe`、WinLucent 自身进程）内时，才暴露「温和请求关闭」操作。
   - 执行时仅发送带超时的 `SendMessageTimeoutW(hWnd, WM_CLOSE, 0, 0, SMTO_ABORTIFHUNG, 3000, ...)`，等待最多 5 秒观察进程是否退出或弹出保存确认框，**绝不调用 `TerminateProcess`**，保护用户未保存文档安全。
 
 ### 4. 防 TOCTOU 句柄身份绑定空间清理协议
@@ -116,14 +116,14 @@ WinBoost 从零构建首个桌面版本（背景动机见 `proposal.md - Why`）
 - **无损切换与冲突检测**：
   - 禁用/启用时仅更新 `StartupApproved` 下的 12 字节二进制值，原 `Run` 字符串与原 `.lnk` 文件保持不动。
   - 操作历史记录变更前的原始 12 字节快照（或 `Absent` 标记）、变更后写入的精确 12 字节值（含写入时的 `FILETIME` 指纹）及原目标可执行路径哈希。
-  - **撤销校验**：发起撤销时，读取当前 `StartupApproved` 值；仅当其 12 字节与当年 WinBoost 写入的 12 字节完全一致，且底层 `Run` 值或 `.lnk` 文件依然存在时，才写回变更前状态；若用户已在任务管理器改过开关（`FILETIME` 或状态字节已变）或软件已卸载，判定为外部冲突并安全中止。
+  - **撤销校验**：发起撤销时，读取当前 `StartupApproved` 值；仅当其 12 字节与当年 WinLucent 写入的 12 字节完全一致，且底层 `Run` 值或 `.lnk` 文件依然存在时，才写回变更前状态；若用户已在任务管理器改过开关（`FILETIME` 或状态字节已变）或软件已卸载，判定为外部冲突并安全中止。
 - **命令行安全词法解析与签名缓存**：
   - 解析 `Run` 命令行时使用 `CommandLineToArgvW` 仅提取 `argv[0]`（可执行文件路径），**在内存中立即丢弃 `argv[1..n]` 参数**，确保日志与历史持久化层从根源上接触不到命令行敏感 Token。
   - 对解析出的可执行文件路径核验 `File.Exists`，并通过 `WinVerifyTrust` / `X509CertificateLoader` 提取签名主体名称（`CN`），按文件路径与最后修改时间做内存缓存。
 
 ### 6. 统一操作协调器与 64 KiB 预分配紧急意图槽
 
-- **目录与文件布局**（位于 `%LOCALAPPDATA%\WinBoost\`，继承当前用户专属 ACL）：
+- **目录与文件布局**（位于 `%LOCALAPPDATA%\WinLucent\`，继承当前用户专属 ACL）：
   - `journal/history.jsonl`：常规追加式操作历史记录（每行一条结构化 JSON，含 CRC32 校验字段）。
   - `journal/emergency-intent.slot`：应用首次启动时创建并写入全零填满 **65,536 字节（64 KiB）** 并调用 `RandomAccess.FlushToDisk` 确保 NTFS 物理簇已分配落盘。
 - **写入与满盘降级状态机**：

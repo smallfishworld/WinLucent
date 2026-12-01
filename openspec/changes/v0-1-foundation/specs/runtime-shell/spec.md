@@ -2,24 +2,24 @@
 
 ## Purpose
 
-定义 WinBoost 客户端支持的 Windows 版本范围、免管理员标准权限运行模型、离线自包含与轻量依赖双发布包行为，以及前后台长期运行时的 CPU 与内存资源开销验收基线。
+定义 WinLucent 客户端支持的 Windows 版本范围、免管理员标准权限运行模型、离线自包含与轻量依赖双发布包行为，以及前后台长期运行时的 CPU 与内存资源开销验收基线。
 
 ## ADDED Requirements
 
 ### Requirement: 操作系统兼容与标准权限启动
 
-WinBoost SHALL 支持在 Windows 10 22H2（构建号 19045）及以上版本的 64 位（x64）Windows 客户端版本（含 Home、Pro、Education、Enterprise）上运行，并以 Windows 11 24H2/25H2 作为主验收基线。应用图形界面与全部 v0.1 功能 MUST 以标准用户权限启动和工作，不得在启动或常规操作时触发管理员提权请求（UAC）。
+WinLucent SHALL 支持在 Windows 10 22H2（构建号 19045）及以上版本的 64 位（x64）Windows 客户端版本（含 Home、Pro、Education、Enterprise）上运行，并以 Windows 11 24H2/25H2 作为主验收基线。应用图形界面与全部 v0.1 功能 MUST 以标准用户权限启动和工作，不得在启动或常规操作时触发管理员提权请求（UAC）。
 
 #### Scenario: 标准账户直接启动
 
 - **GIVEN** 运行 Windows 10 22H2 或 Windows 11 25H2 x64 的客户端与标准用户账户
-- **WHEN** 用户从桌面会话直接启动 WinBoost
+- **WHEN** 用户从桌面会话直接启动 WinLucent
 - **THEN** 应用在不请求管理员权限的情况下打开主界面并开始采集指标
 
 #### Scenario: 低于最低构建号的系统提示
 
 - **GIVEN** 系统构建号低于 Windows 10 22H2（19045）或属于非受支持的处理器架构
-- **WHEN** 用户尝试启动 WinBoost
+- **WHEN** 用户尝试启动 WinLucent
 - **THEN** 应用明确提示当前系统版本不在受支持范围内并安全退出
 
 ### Requirement: 便携自包含包与轻量包双制品分发
@@ -40,7 +40,7 @@ WinBoost SHALL 支持在 Windows 10 22H2（构建号 19045）及以上版本的 
 
 ### Requirement: 前后台资源开销与长跑稳定性预算
 
-在具备至少 4 个逻辑处理器、8 GiB 物理内存与固态硬盘且无其他持续前台负载的受支持测试机上，WinBoost 在前台稳态采样与最小化后台运行期间，自身进程平均 CPU 使用率均 MUST 低于全机逻辑处理器总容量的 2%，私有工作集平均值 MUST 不超过 150 MiB，且连续运行 24 小时无崩溃或明显内存持续增长。
+在具备至少 4 个逻辑处理器、8 GiB 物理内存与固态硬盘且无其他持续前台负载的受支持测试机上，WinLucent 在前台稳态采样与最小化后台运行期间，自身进程平均 CPU 使用率均 MUST 低于全机逻辑处理器总容量的 2%，私有工作集平均值 MUST 不超过 150 MiB，且连续运行 24 小时无崩溃或明显内存持续增长。
 
 #### Scenario: 前台采样与 24 小时最小化长跑验收
 

@@ -1,7 +1,7 @@
 schema: spec-driven
 
 context: |
-  WinBoost 是面向 Windows 10 (22H2+) 与 Windows 11 x64 桌面的轻量级、讲证据、可解释、可安全撤销的性能听诊与日常维护工具。
+  WinLucent 是面向 Windows 10 (22H2+) 与 Windows 11 x64 桌面的轻量级、讲证据、可解释、可安全撤销的性能听诊与日常维护工具。
   核心工程与产品红线：
   1. 权限边界：GUI 与 v0.1 全部功能必须以标准用户权限（Standard User / Medium Integrity）正常运行，不弹 UAC，不安装内核驱动或常驻系统服务。
   2. 诚实与基于证据：拒绝伪科学优化（不做注册表清理、不强行调用 EmptyWorkingSet 制造虚假内存释放、不做虚假健康打分）。所有诊断结论必须给出实测指标、采样窗口和触发依据；缺失或无权限的数据必须显式标记状态，绝不当作 0。
