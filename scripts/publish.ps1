@@ -28,6 +28,10 @@ dotnet publish $appProject `
     -p:DebugType=None `
     -p:DebugSymbols=false `
     -o $portableStage
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "::error::dotnet publish (portable) failed with exit code $LASTEXITCODE"
+    exit $LASTEXITCODE
+}
 
 Write-Host "==> Publishing lite (framework-dependent, win-x64)..."
 dotnet publish $appProject `
@@ -37,6 +41,10 @@ dotnet publish $appProject `
     -p:DebugType=None `
     -p:DebugSymbols=false `
     -o $liteStage
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "::error::dotnet publish (lite) failed with exit code $LASTEXITCODE"
+    exit $LASTEXITCODE
+}
 
 $portableZip = Join-Path $outDir "WinLucent-$Version-win-x64-portable.zip"
 $liteZip = Join-Path $outDir "WinLucent-$Version-win-x64-lite.zip"
@@ -53,6 +61,7 @@ Write-Host "Lite archive:     $liteZip ($liteSizeMiB MiB)"
 
 $maxLiteBytes = 5 * 1024 * 1024
 if ($liteBytes -ge $maxLiteBytes) {
+    Write-Host "::error::Lite package exceeded 5 MiB budget: $liteSizeMiB MiB ($liteBytes bytes)"
     throw "Lite package exceeded 5 MiB budget: $liteSizeMiB MiB"
 }
 
