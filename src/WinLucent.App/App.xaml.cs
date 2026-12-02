@@ -57,7 +57,8 @@ public partial class App : Application
         var currentSessionId = (uint)Process.GetCurrentProcess().SessionId;
         var evaluator = new DiagnosticRuleEvaluator(currentSessionId, Environment.ProcessId);
         var fileSystemProbe = new WindowsFileSystemMicroProbe(appDataRoot);
-        var diagnosticsCoordinator = new TwoStageDiagnosticsCoordinator(evaluator, fileSystemProbe);
+        var networkDriveProbe = new WindowsNetworkDriveProbe();
+        var diagnosticsCoordinator = new TwoStageDiagnosticsCoordinator(evaluator, fileSystemProbe, networkDriveProbe);
         var cleanupService = new WindowsCleanupService();
         var processActionService = new WindowsProcessActionService();
 

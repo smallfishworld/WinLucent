@@ -11,6 +11,7 @@
         <conv:ProcessCategoryConverter x:Key="ProcCategoryConv" />
         <conv:ProcessCategoryBrushConverter x:Key="ProcCategoryBrush" />
         <conv:SuggestedCleanupVisibilityConverter x:Key="CleanupActionToVis" />
+        <conv:SuggestedRestartExplorerVisibilityConverter x:Key="RestartExplorerActionToVis" />
         <conv:SeverityToBrushConverter x:Key="SeverityBrush" />
         <conv:SeverityToLabelConverter x:Key="SeverityLabel" />
         <conv:HealthLevelToBrushConverter x:Key="HealthBrush" />

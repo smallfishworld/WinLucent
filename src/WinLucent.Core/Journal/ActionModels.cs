@@ -6,7 +6,10 @@ public enum ActionKind
     StartupDisable,
     StartupEnable,
     StartupUndo,
-    GracefulCloseApp
+    GracefulCloseApp,
+    IoPriorityLower,
+    IoPriorityRestore,
+    RestartExplorer
 }
 
 public enum ActionStatus

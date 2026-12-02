@@ -373,9 +373,10 @@
                 </Border>
             </Grid>
 
-            <!-- ==================== 2. 性能听诊（含 I/O 卡顿检测） ==================== -->
+            <!-- ==================== 2. 性能听诊（含 I/O 卡顿检测与处置） ==================== -->
             <Grid Grid.Row="1" Visibility="{Binding SelectedTabIndex, Converter={StaticResource TabToVis}, ConverterParameter=1}">
                 <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
@@ -393,7 +394,20 @@
                     <TextBlock Text="{Binding DiagnosticsStatusText}" VerticalAlignment="Center" Opacity="0.78" />
                 </StackPanel>
 
-                <ProgressBar Grid.Row="2"
+                <!-- I/O 与文件管理器卡顿快捷处置工具栏 -->
+                <Border Grid.Row="2" Style="{StaticResource CardBorderStyle}" Padding="14,10" Margin="0,0,0,12">
+                    <DockPanel>
+                        <TextBlock DockPanel.Dock="Left" Text="I/O 与文件管理器工具" FontSize="12.5" FontWeight="SemiBold" Opacity="0.8" VerticalAlignment="Center" Margin="0,0,16,0" />
+                        <WrapPanel VerticalAlignment="Center">
+                            <Button Content="重启文件管理器" Style="{StaticResource SmallActionButtonStyle}" Command="{Binding RestartExplorerCommand}" Margin="0,0,8,0" ToolTip="安全重启 explorer.exe 解除无响应或缩略图卡死" />
+                            <Button Content="Windows 索引选项" Style="{StaticResource SmallActionButtonStyle}" Command="{Binding OpenIndexingOptionsCommand}" Margin="0,0,8,0" ToolTip="排查或暂停后台文件搜索索引" />
+                            <Button Content="磁盘优化 (TRIM)" Style="{StaticResource SmallActionButtonStyle}" Command="{Binding OpenDiskOptimizeCommand}" Margin="0,0,8,0" ToolTip="检查 SSD TRIM 与磁盘优化计划" />
+                            <Button Content="安全中心排除项" Style="{StaticResource SmallActionButtonStyle}" Command="{Binding OpenSecurityCenterCommand}" ToolTip="为大型开发/下载目录配置实时扫描排除项" />
+                        </WrapPanel>
+                    </DockPanel>
+                </Border>
+
+                <ProgressBar Grid.Row="3"
                              Visibility="{Binding IsLiveVerifying, Converter={StaticResource BoolToVis}}"
                              Value="{Binding LiveVerifyProgress, Mode=OneWay}"
                              Maximum="10"
@@ -402,7 +416,7 @@
                              Margin="0,0,0,12" />
 
                 <!-- 文件系统实测微探针结果 -->
-                <Border Grid.Row="3"
+                <Border Grid.Row="4"
                         Visibility="{Binding ProbeSummaryText, Converter={StaticResource NonEmptyToVis}}"
                         Style="{StaticResource CardBorderStyle}"
                         Padding="14,10"
@@ -414,7 +428,7 @@
                 </Border>
 
                 <!-- 过去 60 秒尖峰回放横幅（CPU / 磁盘高延迟 / Explorer 卡顿） -->
-                <Border Grid.Row="4"
+                <Border Grid.Row="5"
                         Visibility="{Binding HistoricalSpikeNote, Converter={StaticResource NonEmptyToVis}}"
                         Margin="0,0,0,12"
                         Padding="14,10"
@@ -425,7 +439,7 @@
                     <TextBlock Text="{Binding HistoricalSpikeNote}" TextWrapping="Wrap" LineHeight="20" />
                 </Border>
 
-                <ScrollViewer Grid.Row="5" VerticalScrollBarVisibility="Auto">
+                <ScrollViewer Grid.Row="6" VerticalScrollBarVisibility="Auto">
                     <ItemsControl ItemsSource="{Binding DiagnosticFindings}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
@@ -461,12 +475,17 @@
                                                 <TextBlock Text="{Binding ThresholdBasis, StringFormat=规则：{0}}" FontSize="11.5" TextTrimming="CharacterEllipsis" />
                                             </StackPanel>
 
-                                            <Button Content="前往空间清理"
-                                                    Style="{StaticResource PrimaryButtonStyle}"
-                                                    Visibility="{Binding SuggestedAction, Converter={StaticResource CleanupActionToVis}}"
-                                                    Command="{Binding DataContext.NavigateToCleanupCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                    HorizontalAlignment="Left"
-                                                    Margin="0,10,0,0" />
+                                            <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                                                <Button Content="前往空间清理"
+                                                        Style="{StaticResource PrimaryButtonStyle}"
+                                                        Visibility="{Binding SuggestedAction, Converter={StaticResource CleanupActionToVis}}"
+                                                        Command="{Binding DataContext.NavigateToCleanupCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                        Margin="0,0,8,0" />
+                                                <Button Content="安全重启文件管理器"
+                                                        Style="{StaticResource PrimaryButtonStyle}"
+                                                        Visibility="{Binding SuggestedAction, Converter={StaticResource RestartExplorerActionToVis}}"
+                                                        Command="{Binding DataContext.RestartExplorerCommand, RelativeSource={RelativeSource AncestorType=Window}}" />
+                                            </StackPanel>
 
                                             <ItemsControl ItemsSource="{Binding Culprits}" Margin="0,10,0,0">
                                                 <ItemsControl.ItemTemplate>
@@ -474,6 +493,13 @@
                                                         <Border Margin="0,4,0,0" Padding="10,7" CornerRadius="6" Background="#0A808080" BorderBrush="{StaticResource SubtleBorderBrush}" BorderThickness="1">
                                                             <DockPanel>
                                                                 <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                                                                    <Button Content="降级 I/O"
+                                                                            Style="{StaticResource SmallActionButtonStyle}"
+                                                                            IsEnabled="{Binding CanLowerIoPriority}"
+                                                                            ToolTip="{Binding IoPriorityBlockReason}"
+                                                                            Command="{Binding DataContext.LowerIoPriorityCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                            CommandParameter="{Binding}"
+                                                                            Margin="0,0,6,0" />
                                                                     <Button Content="打开位置"
                                                                             Style="{StaticResource SmallActionButtonStyle}"
                                                                             Command="{Binding DataContext.OpenProcessLocationCommand, RelativeSource={RelativeSource AncestorType=Window}}"

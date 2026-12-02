@@ -62,4 +62,40 @@ public static class ProcessCloseGuard
 
         return (true, null);
     }
+
+    /// <summary>
+    /// 判定是否允许以当前标准用户权限安全降级目标进程的磁盘 I/O 优先级（无需可见主窗口，适用于后台同步/下载/索引子进程）。
+    /// </summary>
+    public static (bool CanLower, string? BlockReason) EvaluateIoPriorityThrottle(
+        ProcessSample process,
+        uint currentSessionId,
+        int currentProcessId)
+    {
+        if (process.Pid <= 4)
+        {
+            return (false, "系统内核进程不支持调整 I/O 优先级。");
+        }
+
+        if (process.Pid == currentProcessId)
+        {
+            return (false, "不支持调整 WinLucent 自身优先级。");
+        }
+
+        if (ProtectedProcessNames.Contains(process.ProcessName))
+        {
+            return (false, $"系统关键组件 {process.ProcessName} 不支持降级 I/O 优先级。");
+        }
+
+        if (process.SessionId != currentSessionId)
+        {
+            return (false, "跨会话或系统服务进程超出标准用户权限边界，请前往对应系统设置调整。");
+        }
+
+        if (process.IsProtected)
+        {
+            return (false, "受保护或高权限进程无法以标准用户调整 I/O 优先级。");
+        }
+
+        return (true, null);
+    }
 }

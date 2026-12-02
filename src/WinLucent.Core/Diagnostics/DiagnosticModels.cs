@@ -24,6 +24,7 @@ public enum DiagnosticRuleId
     DiskIoStutter,
     HighIopsBackgroundStorm,
     ExplorerUiBlocked,
+    DisconnectedNetworkDrive,
     FileSystemProbeSlow,
     SystemDriveSpaceLow,
     InsufficientSamples,
@@ -34,8 +35,14 @@ public enum DiagnosticSuggestedAction
 {
     None,
     OpenCleanupPreview,
-    GracefulCloseProcess
+    GracefulCloseProcess,
+    RestartExplorer
 }
+
+public sealed record DisconnectedDriveInfo(
+    string DriveLetter,
+    string RemotePath,
+    string Reason);
 
 public sealed record DiagnosticProcessEvidence(
     int Pid,
@@ -49,7 +56,10 @@ public sealed record DiagnosticProcessEvidence(
     bool CanGracefulClose,
     string? CloseBlockReason,
     double AverageDiskBytesPerSec = 0,
-    double AverageIoOpsPerSec = 0);
+    double AverageIoOpsPerSec = 0,
+    long CreateTimeTicks = 0,
+    bool CanLowerIoPriority = false,
+    string? IoPriorityBlockReason = null);
 
 public sealed record DiagnosticFinding(
     DiagnosticRuleId RuleId,
@@ -69,15 +79,34 @@ public sealed record DiagnosticReport(
     bool NeedsLiveVerification,
     string? HistoricalSpikeNote,
     IReadOnlyList<DiagnosticFinding> Findings,
-    Telemetry.FileSystemProbeResult? FileSystemProbe = null);
+    Telemetry.FileSystemProbeResult? FileSystemProbe = null,
+    IReadOnlyList<DisconnectedDriveInfo>? DisconnectedDrives = null);
 
 public sealed record GracefulCloseResult(
     bool RequestSent,
     bool ProcessExitedWithinTimeout,
     string Message);
 
+public sealed record IoPriorityChangeResult(
+    bool Succeeded,
+    int PreviousPriority,
+    int AppliedPriority,
+    string Message);
+
+public sealed record ExplorerRestartResult(
+    bool Succeeded,
+    string Message);
+
+public interface INetworkDriveProbe
+{
+    IReadOnlyList<DisconnectedDriveInfo> DetectDisconnectedDrives();
+}
+
 public interface IProcessActionService
 {
     Task<GracefulCloseResult> RequestGracefulCloseAsync(int pid, nint mainWindowHandle, CancellationToken cancellationToken = default);
+    IoPriorityChangeResult SetProcessIoPriority(int pid, long expectedCreateTimeTicks, int targetIoPriority);
+    Task<ExplorerRestartResult> RestartExplorerAsync(CancellationToken cancellationToken = default);
     bool OpenFileLocation(string executablePath);
+    bool OpenSystemTool(string target, string? arguments = null);
 }

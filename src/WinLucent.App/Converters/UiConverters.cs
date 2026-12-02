@@ -98,6 +98,15 @@ public sealed class SuggestedCleanupVisibilityConverter : IValueConverter
         Binding.DoNothing;
 }
 
+public sealed class SuggestedRestartExplorerVisibilityConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture) =>
+        value is DiagnosticSuggestedAction.RestartExplorer ? Visibility.Visible : Visibility.Collapsed;
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
+        Binding.DoNothing;
+}
+
 public sealed class SeverityToBrushConverter : IValueConverter
 {
     private static readonly SolidColorBrush CriticalBrush = Freeze(Color.FromRgb(0xE8, 0x11, 0x23));
@@ -200,6 +209,9 @@ public sealed class ActionKindLabelConverter : IValueConverter
         ActionKind.StartupEnable => "启用启动项",
         ActionKind.StartupUndo => "撤销启动项",
         ActionKind.GracefulCloseApp => "关闭应用",
+        ActionKind.IoPriorityLower => "降级 I/O",
+        ActionKind.IoPriorityRestore => "恢复 I/O",
+        ActionKind.RestartExplorer => "重启资源管理器",
         _ => value?.ToString() ?? "--"
     };
 

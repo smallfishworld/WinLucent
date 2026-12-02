@@ -38,12 +38,14 @@ public sealed class DiagnosticRuleEvaluator
     public IReadOnlyList<DiagnosticFinding> EvaluateWindow(
         IReadOnlyList<TelemetryFrame> windowFrames,
         string windowLabel,
-        FileSystemProbeResult? probeResult = null)
+        FileSystemProbeResult? probeResult = null,
+        IReadOnlyList<DisconnectedDriveInfo>? disconnectedDrives = null)
     {
         var findings = new List<DiagnosticFinding>();
         if (windowFrames.Count == 0)
         {
             EvaluateFileSystemProbe(probeResult, windowLabel, findings);
+            EvaluateDisconnectedDrives(disconnectedDrives, windowLabel, findings);
             findings.Add(new DiagnosticFinding(
                 DiagnosticRuleId.InsufficientSamples,
                 DiagnosticSeverity.InsufficientData,
@@ -57,9 +59,10 @@ public sealed class DiagnosticRuleEvaluator
             return findings;
         }
 
-        // 系统卷空间检查只需最新帧即可判定
+        // 系统卷空间、文件系统微探针与失效网络盘只需当前快照即可判定
         EvaluateSystemDriveSpace(windowFrames[^1], windowLabel, findings);
         EvaluateFileSystemProbe(probeResult, windowLabel, findings);
+        EvaluateDisconnectedDrives(disconnectedDrives, windowLabel, findings);
 
         if (windowFrames.Count < RequiredWindowSamples)
         {
@@ -205,6 +208,7 @@ public sealed class DiagnosticRuleEvaluator
             var avgCpu = samples.Average(s => s.CpuPercent);
             var equivCores = avgCpu / (100.0 / logicalCores);
             var (canClose, reason) = ProcessCloseGuard.Evaluate(latest, _currentSessionId, _currentProcessId);
+            var (canLowerIo, ioBlockReason) = ProcessCloseGuard.EvaluateIoPriorityThrottle(latest, _currentSessionId, _currentProcessId);
 
             offenders.Add(new DiagnosticProcessEvidence(
                 latest.Pid,
@@ -216,7 +220,12 @@ public sealed class DiagnosticRuleEvaluator
                 latest.PrivateWorkingSetBytes,
                 latest.MainWindowHandle,
                 canClose,
-                reason));
+                reason,
+                AverageDiskBytesPerSec: latest.DiskReadBytesPerSec + latest.DiskWriteBytesPerSec,
+                AverageIoOpsPerSec: latest.IoOpsPerSec,
+                CreateTimeTicks: latest.CreateTimeTicks,
+                CanLowerIoPriority: canLowerIo,
+                IoPriorityBlockReason: ioBlockReason));
         }
 
         if (offenders.Count == 0)
@@ -490,10 +499,33 @@ public sealed class DiagnosticRuleEvaluator
                 $"探测到文件管理器窗口 {slowCount}/10 次响应缓慢（峰值 {maxRespMs:F0} ms{(anyHung ? "，出现无响应" : string.Empty)}），但同期磁盘平均延迟仅 {avgDiskLat:F1} ms。",
                 windowLabel,
                 "文件管理器窗口响应 ≥ 150 ms 或无响应，且磁盘平均延迟 < 25 ms",
-                "磁盘本身空闲，卡顿通常源于断开的网络映射盘/SMB 共享、第三方右键菜单 Shell 扩展、云盘图标状态钩子或缩略图解码器阻塞。",
-                DiagnosticSuggestedAction.None,
+                "磁盘本身空闲，卡顿通常源于断开的网络映射盘/SMB 共享、第三方右键菜单 Shell 扩展或缩略图解码器阻塞；可先尝试安全重启文件管理器恢复响应。",
+                DiagnosticSuggestedAction.RestartExplorer,
                 Array.Empty<DiagnosticProcessEvidence>()));
         }
+    }
+
+    private static void EvaluateDisconnectedDrives(
+        IReadOnlyList<DisconnectedDriveInfo>? disconnectedDrives,
+        string windowLabel,
+        List<DiagnosticFinding> findings)
+    {
+        if (disconnectedDrives is null || disconnectedDrives.Count == 0)
+        {
+            return;
+        }
+
+        var listText = string.Join("、", disconnectedDrives.Select(d => $"{d.DriveLetter} ({d.RemotePath})"));
+        findings.Add(new DiagnosticFinding(
+            DiagnosticRuleId.DisconnectedNetworkDrive,
+            DiagnosticSeverity.Warning,
+            "检测到已断开的网络映射驱动器",
+            $"发现 {disconnectedDrives.Count} 个无法连通的持久化网络映射盘：{listText}。",
+            windowLabel,
+            "注册表 HKCU\\Network 存在映射盘且超时未响应",
+            "失效的网络映射盘会导致打开「此电脑」、右键菜单或保存对话框时触发 SMB 超时卡顿 5~20 秒；建议在「此电脑」中断开不再使用的网络驱动器。",
+            DiagnosticSuggestedAction.None,
+            Array.Empty<DiagnosticProcessEvidence>()));
     }
 
     private static void EvaluateFileSystemProbe(
@@ -551,6 +583,7 @@ public sealed class DiagnosticRuleEvaluator
             var avgCpu = list.Sum(s => s.CpuPercent) / frames.Count;
             var latest = list[^1];
             var (canClose, reason) = ProcessCloseGuard.Evaluate(latest, _currentSessionId, _currentProcessId);
+            var (canLowerIo, ioBlockReason) = ProcessCloseGuard.EvaluateIoPriorityThrottle(latest, _currentSessionId, _currentProcessId);
 
             result.Add(new DiagnosticProcessEvidence(
                 latest.Pid,
@@ -564,7 +597,10 @@ public sealed class DiagnosticRuleEvaluator
                 canClose,
                 reason,
                 AverageDiskBytesPerSec: avgDiskBytes,
-                AverageIoOpsPerSec: avgOps));
+                AverageIoOpsPerSec: avgOps,
+                CreateTimeTicks: latest.CreateTimeTicks,
+                CanLowerIoPriority: canLowerIo,
+                IoPriorityBlockReason: ioBlockReason));
         }
 
         // 综合字节速率与 IOPS 排序（1 IOPS 按 4 KiB 等效权重，避免漏掉高频小文件进程）
@@ -600,6 +636,7 @@ public sealed class DiagnosticRuleEvaluator
             var avgCpu = list.Sum(s => s.CpuPercent) / frames.Count;
             var latest = list[^1];
             var (canClose, reason) = ProcessCloseGuard.Evaluate(latest, _currentSessionId, _currentProcessId);
+            var (canLowerIo, ioBlockReason) = ProcessCloseGuard.EvaluateIoPriorityThrottle(latest, _currentSessionId, _currentProcessId);
             result.Add(new DiagnosticProcessEvidence(
                 latest.Pid,
                 latest.DisplayName,
@@ -610,7 +647,12 @@ public sealed class DiagnosticRuleEvaluator
                 latest.PrivateWorkingSetBytes,
                 latest.MainWindowHandle,
                 canClose,
-                reason));
+                reason,
+                AverageDiskBytesPerSec: latest.DiskReadBytesPerSec + latest.DiskWriteBytesPerSec,
+                AverageIoOpsPerSec: latest.IoOpsPerSec,
+                CreateTimeTicks: latest.CreateTimeTicks,
+                CanLowerIoPriority: canLowerIo,
+                IoPriorityBlockReason: ioBlockReason));
         }
 
         result.Sort((a, b) => b.AverageCpuPercent.CompareTo(a.AverageCpuPercent));
@@ -628,6 +670,7 @@ public sealed class DiagnosticRuleEvaluator
             .Select(p =>
             {
                 var (canClose, reason) = ProcessCloseGuard.Evaluate(p, _currentSessionId, _currentProcessId);
+                var (canLowerIo, ioBlockReason) = ProcessCloseGuard.EvaluateIoPriorityThrottle(p, _currentSessionId, _currentProcessId);
                 return new DiagnosticProcessEvidence(
                     p.Pid,
                     p.DisplayName,
@@ -638,7 +681,12 @@ public sealed class DiagnosticRuleEvaluator
                     p.PrivateWorkingSetBytes,
                     p.MainWindowHandle,
                     canClose,
-                    reason);
+                    reason,
+                    AverageDiskBytesPerSec: p.DiskReadBytesPerSec + p.DiskWriteBytesPerSec,
+                    AverageIoOpsPerSec: p.IoOpsPerSec,
+                    CreateTimeTicks: p.CreateTimeTicks,
+                    CanLowerIoPriority: canLowerIo,
+                    IoPriorityBlockReason: ioBlockReason);
             })
             .ToList();
     }

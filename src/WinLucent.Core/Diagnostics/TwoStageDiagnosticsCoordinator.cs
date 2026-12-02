@@ -9,11 +9,16 @@ public sealed class TwoStageDiagnosticsCoordinator
 {
     private readonly DiagnosticRuleEvaluator _evaluator;
     private readonly IFileSystemProbe? _fileSystemProbe;
+    private readonly INetworkDriveProbe? _networkDriveProbe;
 
-    public TwoStageDiagnosticsCoordinator(DiagnosticRuleEvaluator evaluator, IFileSystemProbe? fileSystemProbe = null)
+    public TwoStageDiagnosticsCoordinator(
+        DiagnosticRuleEvaluator evaluator,
+        IFileSystemProbe? fileSystemProbe = null,
+        INetworkDriveProbe? networkDriveProbe = null)
     {
         _evaluator = evaluator ?? throw new ArgumentNullException(nameof(evaluator));
         _fileSystemProbe = fileSystemProbe;
+        _networkDriveProbe = networkDriveProbe;
     }
 
     public DiagnosticReport RunInstantReplay(TelemetryRingBuffer ringBuffer)
@@ -23,6 +28,7 @@ public sealed class TwoStageDiagnosticsCoordinator
         var recent60 = ringBuffer.GetRecentWindow(TimeSpan.FromSeconds(60));
         var trailing1s = ringBuffer.GetTrailingContiguous1sFrames(DiagnosticRuleEvaluator.RequiredWindowSamples);
         var probeResult = _fileSystemProbe?.RunOnce();
+        var disconnectedDrives = _networkDriveProbe?.DetectDisconnectedDrives();
 
         var spikeNotes = new List<string>();
         if (recent60.Count > 0)
@@ -78,7 +84,7 @@ public sealed class TwoStageDiagnosticsCoordinator
             ? "即时回放（最近连续 10 秒窗口）"
             : "即时回放（过去 60 秒缓冲）";
 
-        var findings = _evaluator.EvaluateWindow(windowToEvaluate, windowLabel, probeResult);
+        var findings = _evaluator.EvaluateWindow(windowToEvaluate, windowLabel, probeResult, disconnectedDrives);
         var needsLive = trailing1s.Count < DiagnosticRuleEvaluator.RequiredWindowSamples;
 
         return new DiagnosticReport(
@@ -88,7 +94,8 @@ public sealed class TwoStageDiagnosticsCoordinator
             NeedsLiveVerification: needsLive,
             HistoricalSpikeNote: spikeNotes.Count > 0 ? string.Join("\n", spikeNotes) : null,
             Findings: findings,
-            FileSystemProbe: probeResult);
+            FileSystemProbe: probeResult,
+            DisconnectedDrives: disconnectedDrives);
     }
 
     public async Task<DiagnosticReport> RunLiveVerificationAsync(
@@ -152,7 +159,8 @@ public sealed class TwoStageDiagnosticsCoordinator
         }
 
         var probeResult = _fileSystemProbe?.RunOnce();
-        var findings = _evaluator.EvaluateWindow(snapshot, "实时复核（10 秒连续采样）", probeResult);
+        var disconnectedDrives = _networkDriveProbe?.DetectDisconnectedDrives();
+        var findings = _evaluator.EvaluateWindow(snapshot, "实时复核（10 秒连续采样）", probeResult, disconnectedDrives);
         return new DiagnosticReport(
             Phase: DiagnosticPhase.LiveVerification,
             GeneratedAtUtc: DateTimeOffset.UtcNow,
@@ -160,6 +168,7 @@ public sealed class TwoStageDiagnosticsCoordinator
             NeedsLiveVerification: false,
             HistoricalSpikeNote: null,
             Findings: findings,
-            FileSystemProbe: probeResult);
+            FileSystemProbe: probeResult,
+            DisconnectedDrives: disconnectedDrives);
     }
 }

@@ -225,6 +225,11 @@ public sealed class MainViewModel : ObservableObject
     public RelayCommand CancelLiveVerifyCommand { get; }
     public RelayCommand NavigateToCleanupCommand { get; }
     public AsyncRelayCommand GracefulCloseProcessCommand { get; }
+    public AsyncRelayCommand LowerIoPriorityCommand { get; }
+    public AsyncRelayCommand RestartExplorerCommand { get; }
+    public RelayCommand OpenIndexingOptionsCommand { get; }
+    public RelayCommand OpenDiskOptimizeCommand { get; }
+    public RelayCommand OpenSecurityCenterCommand { get; }
     public RelayCommand OpenProcessLocationCommand { get; }
     public AsyncRelayCommand ScanCleanupCommand { get; }
     public AsyncRelayCommand ExecuteCleanupCommand { get; }
@@ -261,6 +266,11 @@ public sealed class MainViewModel : ObservableObject
         CancelLiveVerifyCommand = new RelayCommand(CancelLiveVerify, () => IsLiveVerifying);
         NavigateToCleanupCommand = new RelayCommand(() => SelectedTabIndex = 2);
         GracefulCloseProcessCommand = new AsyncRelayCommand(ExecuteGracefulCloseAsync);
+        LowerIoPriorityCommand = new AsyncRelayCommand(ExecuteLowerIoPriorityAsync);
+        RestartExplorerCommand = new AsyncRelayCommand(ExecuteRestartExplorerAsync);
+        OpenIndexingOptionsCommand = new RelayCommand(() => _processActionService.OpenSystemTool("control.exe", "srchadmin.dll"));
+        OpenDiskOptimizeCommand = new RelayCommand(() => _processActionService.OpenSystemTool("dfrgui.exe"));
+        OpenSecurityCenterCommand = new RelayCommand(() => _processActionService.OpenSystemTool("windowsdefender://threatsettings"));
         OpenProcessLocationCommand = new RelayCommand(ExecuteOpenProcessLocation);
         ScanCleanupCommand = new AsyncRelayCommand(ExecuteCleanupScanAsync);
         ExecuteCleanupCommand = new AsyncRelayCommand(ExecuteCleanupRunAsync);
@@ -524,6 +534,83 @@ public sealed class MainViewModel : ObservableObject
         LoadHistory();
     }
 
+    private async Task ExecuteLowerIoPriorityAsync(object? parameter)
+    {
+        if (parameter is not DiagnosticProcessEvidence evidence || !evidence.CanLowerIoPriority)
+        {
+            return;
+        }
+
+        var preview = new ActionPreview(
+            ActionId: Guid.NewGuid(),
+            Kind: ActionKind.IoPriorityLower,
+            Title: "降级进程磁盘 I/O 优先级",
+            Summary: $"将 {evidence.DisplayName} (PID {evidence.Pid}) 的磁盘 I/O 优先级降为极低 (VeryLow)",
+            IsReversible: true,
+            RiskDisclosure: "不会关闭或中断该程序任务，仅让其磁盘读写排在前台与文件管理器之后，可随时在操作历史中一键撤销恢复。",
+            Items: [new ActionPreviewItem(evidence.Pid.ToString(), $"{evidence.DisplayName} (PID {evidence.Pid})", "磁盘 I/O 优先级 → 极低 (VeryLow)")],
+            CreatedAtUtc: DateTimeOffset.UtcNow);
+
+        var confirmed = _confirmPreviewCallback(preview);
+        var outcome = await _actionCoordinator.ExecuteConfirmedAsync(
+            new ActionExecutionRequest(
+                preview,
+                PreVerifyAsync: _ => Task.FromResult(evidence.Pid > 4),
+                ExecuteAsync: _ =>
+                {
+                    var res = _processActionService.SetProcessIoPriority(evidence.Pid, evidence.CreateTimeTicks, targetIoPriority: 0);
+                    var meta = new Dictionary<string, string>
+                    {
+                        ["pid"] = evidence.Pid.ToString(),
+                        ["createTimeTicks"] = evidence.CreateTimeTicks.ToString(),
+                        ["processName"] = evidence.DisplayName,
+                        ["previousIoPriority"] = res.PreviousPriority.ToString()
+                    };
+                    return Task.FromResult(new ActionExecutionOutcome(
+                        preview.ActionId,
+                        res.Succeeded ? ActionStatus.Completed : ActionStatus.Failed,
+                        res.Message,
+                        CanUndo: res.Succeeded,
+                        Metadata: meta));
+                }),
+            confirmed);
+
+        BannerMessage = outcome.Summary;
+        LoadHistory();
+    }
+
+    private async Task ExecuteRestartExplorerAsync()
+    {
+        var preview = new ActionPreview(
+            ActionId: Guid.NewGuid(),
+            Kind: ActionKind.RestartExplorer,
+            Title: "安全重启文件管理器",
+            Summary: "重启当前会话的 explorer.exe 桌面与文件管理器外壳",
+            IsReversible: false,
+            RiskDisclosure: "当前打开的文件管理器文件夹窗口将被关闭并恢复桌面任务栏，其他正在运行的软件和文档不受影响。",
+            Items: [new ActionPreviewItem("explorer.exe", "Windows 文件管理器 (explorer.exe)", "重启桌面外壳以解除界面阻塞")],
+            CreatedAtUtc: DateTimeOffset.UtcNow);
+
+        var confirmed = _confirmPreviewCallback(preview);
+        var outcome = await _actionCoordinator.ExecuteConfirmedAsync(
+            new ActionExecutionRequest(
+                preview,
+                PreVerifyAsync: _ => Task.FromResult(true),
+                ExecuteAsync: async ct =>
+                {
+                    var res = await _processActionService.RestartExplorerAsync(ct);
+                    return new ActionExecutionOutcome(
+                        preview.ActionId,
+                        res.Succeeded ? ActionStatus.Completed : ActionStatus.Failed,
+                        res.Message,
+                        CanUndo: false);
+                }),
+            confirmed);
+
+        BannerMessage = outcome.Summary;
+        LoadHistory();
+    }
+
     private void ExecuteOpenProcessLocation(object? parameter)
     {
         if (parameter is DiagnosticProcessEvidence evidence && !string.IsNullOrWhiteSpace(evidence.ExecutablePath))
@@ -705,6 +792,13 @@ public sealed class MainViewModel : ObservableObject
             return;
         }
 
+        // 支持撤销磁盘 I/O 优先级降级
+        if (record.Kind == ActionKind.IoPriorityLower)
+        {
+            await ExecuteUndoIoPriorityAsync(record);
+            return;
+        }
+
         if (!record.Metadata.TryGetValue("startupSource", out var sourceStr) ||
             !Enum.TryParse<StartupSourceKind>(sourceStr, out var source) ||
             !record.Metadata.TryGetValue("entryName", out var entryName) ||
@@ -750,6 +844,50 @@ public sealed class MainViewModel : ObservableObject
 
         BannerMessage = outcome.Summary;
         LoadStartupItems();
+        LoadHistory();
+    }
+
+    private async Task ExecuteUndoIoPriorityAsync(ActionJournalRecord record)
+    {
+        if (record.Metadata is null ||
+            !record.Metadata.TryGetValue("pid", out var pidStr) || !int.TryParse(pidStr, out var pid) ||
+            !record.Metadata.TryGetValue("createTimeTicks", out var ctStr) || !long.TryParse(ctStr, out var createTicks) ||
+            !record.Metadata.TryGetValue("previousIoPriority", out var prevStr) || !int.TryParse(prevStr, out var prevPrio))
+        {
+            BannerMessage = "该 I/O 降级记录缺少进程身份信息，无法撤销。";
+            return;
+        }
+
+        record.Metadata.TryGetValue("processName", out var procName);
+        var display = string.IsNullOrWhiteSpace(procName) ? $"PID {pid}" : $"{procName} (PID {pid})";
+
+        var preview = new ActionPreview(
+            ActionId: Guid.NewGuid(),
+            Kind: ActionKind.IoPriorityRestore,
+            Title: "恢复进程磁盘 I/O 优先级",
+            Summary: $"将 {display} 的磁盘 I/O 优先级恢复至原级别",
+            IsReversible: false,
+            RiskDisclosure: "恢复前会核对 PID 与进程创建时间，防止进程退出后误操作其他进程。",
+            Items: [new ActionPreviewItem(pid.ToString(), display, "恢复原始磁盘 I/O 优先级")],
+            CreatedAtUtc: DateTimeOffset.UtcNow);
+
+        var confirmed = _confirmPreviewCallback(preview);
+        var outcome = await _actionCoordinator.ExecuteConfirmedAsync(
+            new ActionExecutionRequest(
+                preview,
+                PreVerifyAsync: _ => Task.FromResult(true),
+                ExecuteAsync: _ =>
+                {
+                    var res = _processActionService.SetProcessIoPriority(pid, createTicks, prevPrio);
+                    return Task.FromResult(new ActionExecutionOutcome(
+                        preview.ActionId,
+                        res.Succeeded ? ActionStatus.Completed : ActionStatus.ConflictAborted,
+                        res.Message,
+                        CanUndo: false));
+                }),
+            confirmed);
+
+        BannerMessage = outcome.Summary;
         LoadHistory();
     }
 }

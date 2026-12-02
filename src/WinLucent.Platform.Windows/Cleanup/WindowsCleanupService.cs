@@ -9,7 +9,8 @@ public sealed record CleanupRootConfiguration(
     string UserTempRoot,
     string CrashDumpsRoot,
     IReadOnlyList<string> WerRoots,
-    bool EnableRecycleBin = true)
+    bool EnableRecycleBin = true,
+    string? ExplorerCacheRoot = null)
 {
     public static CleanupRootConfiguration CreateForCurrentUser()
     {
@@ -25,7 +26,8 @@ public sealed record CleanupRootConfiguration(
                 Path.Combine(localAppData, "Microsoft", "Windows", "WER", "ReportArchive"),
                 Path.Combine(localAppData, "Microsoft", "Windows", "WER", "ReportQueue")
             ],
-            EnableRecycleBin: true);
+            EnableRecycleBin: true,
+            ExplorerCacheRoot: Path.Combine(localAppData, "Microsoft", "Windows", "Explorer"));
     }
 }
 
@@ -103,6 +105,22 @@ public sealed unsafe class WindowsCleanupService : ICleanupService
             allDirs,
             ct));
 
+        if (!string.IsNullOrWhiteSpace(_config.ExplorerCacheRoot))
+        {
+            summaries.Add(ScanCategory(
+                CleanupCategoryKind.ThumbnailCache,
+                "资源管理器缩略图缓存",
+                @"%LOCALAPPDATA%\Microsoft\Windows\Explorer 下超过 24 小时的缩略图缓存（默认不勾选，正在使用的缓存自动跳过）",
+                defaultSelected: false,
+                roots: [_config.ExplorerCacheRoot],
+                quietPeriod: CrashDumpQuietPeriod,
+                nowUtc,
+                allFiles,
+                allDirs,
+                ct,
+                fileNamePrefixFilter: "thumbcache_"));
+        }
+
         summaries.Add(ScanRecycleBin());
 
         return new CleanupScanReport(nowUtc, summaries, allFiles, allDirs);
@@ -118,7 +136,8 @@ public sealed unsafe class WindowsCleanupService : ICleanupService
         DateTimeOffset nowUtc,
         List<CleanupFileCandidate> allFiles,
         List<CleanupDirectoryCandidate> allDirs,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? fileNamePrefixFilter = null)
     {
         var categoryFiles = new List<CleanupFileCandidate>();
         var skips = new Dictionary<CleanupSkipReason, int>();
@@ -137,7 +156,7 @@ public sealed unsafe class WindowsCleanupService : ICleanupService
                 continue;
             }
 
-            WalkDirectorySafe(root, root, depth: 0, kind, quietPeriod, nowUtc, categoryFiles, allDirs, skips, ct);
+            WalkDirectorySafe(root, root, depth: 0, kind, quietPeriod, nowUtc, categoryFiles, allDirs, skips, ct, fileNamePrefixFilter);
         }
 
         allFiles.AddRange(categoryFiles);
@@ -170,7 +189,8 @@ public sealed unsafe class WindowsCleanupService : ICleanupService
         List<CleanupFileCandidate> categoryFiles,
         List<CleanupDirectoryCandidate> dirCandidates,
         Dictionary<CleanupSkipReason, int> skips,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? fileNamePrefixFilter = null)
     {
         ct.ThrowIfCancellationRequested();
 
@@ -210,13 +230,23 @@ public sealed unsafe class WindowsCleanupService : ICleanupService
 
             if ((attrs & NativeCleanupMethods.FileAttributeDirectory) != 0)
             {
+                if (kind == CleanupCategoryKind.ThumbnailCache)
+                {
+                    continue;
+                }
                 if (kind is CleanupCategoryKind.UserTemp or CleanupCategoryKind.WerReports)
                 {
                     var dirWriteUtc = Directory.GetLastWriteTimeUtc(entry);
                     dirCandidates.Add(new CleanupDirectoryCandidate(kind, entry, depth + 1, new DateTimeOffset(dirWriteUtc, TimeSpan.Zero)));
                 }
 
-                WalkDirectorySafe(categoryRoot, entry, depth + 1, kind, quietPeriod, nowUtc, categoryFiles, dirCandidates, skips, ct);
+                WalkDirectorySafe(categoryRoot, entry, depth + 1, kind, quietPeriod, nowUtc, categoryFiles, dirCandidates, skips, ct, fileNamePrefixFilter);
+                continue;
+            }
+
+            if (!string.IsNullOrEmpty(fileNamePrefixFilter) &&
+                !Path.GetFileName(entry).StartsWith(fileNamePrefixFilter, StringComparison.OrdinalIgnoreCase))
+            {
                 continue;
             }
 
@@ -617,6 +647,7 @@ public sealed unsafe class WindowsCleanupService : ICleanupService
         CleanupCategoryKind.UserTemp => TempQuietPeriod,
         CleanupCategoryKind.CrashDumps => CrashDumpQuietPeriod,
         CleanupCategoryKind.WerReports => WerQuietPeriod,
+        CleanupCategoryKind.ThumbnailCache => CrashDumpQuietPeriod,
         _ => TempQuietPeriod
     };
 

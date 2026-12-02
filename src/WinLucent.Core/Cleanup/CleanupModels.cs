@@ -5,6 +5,7 @@ public enum CleanupCategoryKind
     UserTemp,
     CrashDumps,
     WerReports,
+    ThumbnailCache,
     RecycleBin
 }
 

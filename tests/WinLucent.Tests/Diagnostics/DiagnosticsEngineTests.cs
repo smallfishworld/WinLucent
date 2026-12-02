@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using WinLucent.Core.Diagnostics;
 using WinLucent.Core.Telemetry;
+using WinLucent.Platform.Windows.Diagnostics;
 using Xunit;
 
 namespace WinLucent.Tests.Diagnostics;
@@ -168,6 +170,70 @@ public sealed class DiagnosticsEngineTests
         Assert.NotNull(report.HistoricalSpikeNote);
         Assert.Contains("磁盘高延迟峰值", report.HistoricalSpikeNote);
         Assert.Contains("CloudSync", report.HistoricalSpikeNote);
+    }
+
+    [Fact]
+    public void IoPriorityGuard_AllowsHeadlessUserWorker_AndBlocksProtectedProcesses()
+    {
+        var bgWorker = MakeProcess(701, "SyncWorker", "sync-worker.exe", cpu: 4, isForeground: false, hwnd: 0, sessionId: 1);
+        var explorer = MakeProcess(702, "Explorer", "explorer.exe", cpu: 4, isForeground: false, hwnd: 10, sessionId: 1);
+        var crossSession = MakeProcess(703, "SearchIndexer", "SearchIndexer.exe", cpu: 4, isForeground: false, hwnd: 0, sessionId: 0);
+
+        Assert.True(ProcessCloseGuard.EvaluateIoPriorityThrottle(bgWorker, 1, 9999).CanLower);
+        Assert.False(ProcessCloseGuard.EvaluateIoPriorityThrottle(explorer, 1, 9999).CanLower);
+        Assert.False(ProcessCloseGuard.EvaluateIoPriorityThrottle(crossSession, 1, 9999).CanLower);
+    }
+
+    [Fact]
+    public void DisconnectedNetworkDrive_EmitsWarningFinding()
+    {
+        var frames = Enumerable.Range(0, 10).Select(i => MakeFrame(i + 1)).ToList();
+        var disconnected = new List<DisconnectedDriveInfo>
+        {
+            new("Z:", @"\\192.168.99.99\archive", "连接超时")
+        };
+
+        var findings = _evaluator.EvaluateWindow(frames, "net-test", disconnectedDrives: disconnected);
+        var finding = Assert.Single(findings, f => f.RuleId == DiagnosticRuleId.DisconnectedNetworkDrive);
+        Assert.Equal(DiagnosticSeverity.Warning, finding.Severity);
+        Assert.Contains("Z:", finding.EvidenceSummary);
+    }
+
+    [Fact]
+    public void WindowsProcessActionService_LowersAndRestoresIoPriorityAsStandardUser()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var child = Process.Start(new ProcessStartInfo
+        {
+            FileName = "cmd.exe",
+            Arguments = "/c ping -n 6 127.0.0.1 >nul",
+            CreateNoWindow = true,
+            UseShellExecute = false
+        });
+        Assert.NotNull(child);
+
+        try
+        {
+            var svc = new WindowsProcessActionService();
+            var lower = svc.SetProcessIoPriority(child!.Id, expectedCreateTimeTicks: 0, WindowsProcessActionService.IoPriorityVeryLow);
+            Assert.True(lower.Succeeded, lower.Message);
+            Assert.Equal(WindowsProcessActionService.IoPriorityVeryLow, lower.AppliedPriority);
+
+            var restore = svc.SetProcessIoPriority(child.Id, expectedCreateTimeTicks: 0, lower.PreviousPriority);
+            Assert.True(restore.Succeeded, restore.Message);
+            Assert.Equal(lower.PreviousPriority, restore.AppliedPriority);
+        }
+        finally
+        {
+            if (!child!.HasExited)
+            {
+                child.Kill();
+            }
+        }
     }
 
     private static ProcessSample MakeProcess(
