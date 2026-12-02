@@ -20,6 +20,8 @@
         <conv:BoolToStatusBadgeBrushConverter x:Key="StatusBadgeBrush" />
         <conv:ActionKindLabelConverter x:Key="ActionKindLabel" />
         <conv:ActionStatusLabelConverter x:Key="ActionStatusLabel" />
+        <conv:ServiceTierBrushConverter x:Key="ServiceTierBrush" />
+        <conv:ServiceRunningBrushConverter x:Key="ServiceRunningBrush" />
 
         <!-- 兼容 Windows 10 22H2 与 Windows 11 深浅双主题的轻量 Fluent 样式 -->
         <SolidColorBrush x:Key="AccentBrush" Color="#0078D4" />

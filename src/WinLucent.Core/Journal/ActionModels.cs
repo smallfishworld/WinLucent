@@ -9,7 +9,14 @@ public enum ActionKind
     GracefulCloseApp,
     IoPriorityLower,
     IoPriorityRestore,
-    RestartExplorer
+    RestartExplorer,
+    ServiceStartModeChange,
+    ServiceStartModeUndo,
+    ScheduledTaskToggle,
+    ScheduledTaskUndo,
+    PowerPlanSwitch,
+    SystemTweakToggle,
+    HibernateToggle
 }
 
 public enum ActionStatus

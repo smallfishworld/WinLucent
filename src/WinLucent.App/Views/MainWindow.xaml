@@ -73,9 +73,19 @@
                                  IsChecked="{Binding SelectedTabIndex, Converter={StaticResource TabEquals}, ConverterParameter=3}" />
                     <RadioButton GroupName="MainNav"
                                  Style="{StaticResource SidebarNavItemStyle}"
+                                 Tag="&#xE912;"
+                                 Content="系统服务"
+                                 IsChecked="{Binding SelectedTabIndex, Converter={StaticResource TabEquals}, ConverterParameter=4}" />
+                    <RadioButton GroupName="MainNav"
+                                 Style="{StaticResource SidebarNavItemStyle}"
+                                 Tag="&#xE713;"
+                                 Content="系统优化"
+                                 IsChecked="{Binding SelectedTabIndex, Converter={StaticResource TabEquals}, ConverterParameter=5}" />
+                    <RadioButton GroupName="MainNav"
+                                 Style="{StaticResource SidebarNavItemStyle}"
                                  Tag="&#xE81C;"
                                  Content="操作历史"
-                                 IsChecked="{Binding SelectedTabIndex, Converter={StaticResource TabEquals}, ConverterParameter=4}" />
+                                 IsChecked="{Binding SelectedTabIndex, Converter={StaticResource TabEquals}, ConverterParameter=6}" />
                 </StackPanel>
             </DockPanel>
         </Border>
@@ -636,8 +646,242 @@
                            Text="系统级启动项为只读；计划任务、系统服务与商店应用自启可在系统启动设置中查看。" />
             </Grid>
 
-            <!-- ==================== 5. 操作历史 ==================== -->
+            <!-- ==================== 5. 系统服务（v0.2 零 UAC 枚举 + 按需 UAC 安全修改） ==================== -->
             <Grid Grid.Row="1" Visibility="{Binding SelectedTabIndex, Converter={StaticResource TabToVis}, ConverterParameter=4}">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <DockPanel Grid.Row="0" Margin="0,0,0,14">
+                    <TextBlock DockPanel.Dock="Left" Text="系统服务" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    <TextBlock DockPanel.Dock="Right" Text="{Binding ServicesStatusText}" FontSize="12" Opacity="0.72" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                </DockPanel>
+
+                <DockPanel Grid.Row="1" Margin="0,0,0,12">
+                    <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
+                        <Button Content="刷新" Style="{StaticResource PrimaryButtonStyle}" Command="{Binding RefreshServicesCommand}" Margin="0,0,12,0" />
+                        <Border Background="{StaticResource CardSurfaceBrush}"
+                                BorderBrush="{StaticResource SubtleBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="6"
+                                Padding="2">
+                            <StackPanel Orientation="Horizontal">
+                                <RadioButton GroupName="SvcFilter" Style="{StaticResource SegmentedToggleStyle}" Content="第三方服务" IsChecked="{Binding ServiceFilterIndex, Converter={StaticResource TabEquals}, ConverterParameter=0}" />
+                                <RadioButton GroupName="SvcFilter" Style="{StaticResource SegmentedToggleStyle}" Content="可选白名单" IsChecked="{Binding ServiceFilterIndex, Converter={StaticResource TabEquals}, ConverterParameter=1}" />
+                                <RadioButton GroupName="SvcFilter" Style="{StaticResource SegmentedToggleStyle}" Content="运行中" IsChecked="{Binding ServiceFilterIndex, Converter={StaticResource TabEquals}, ConverterParameter=2}" />
+                                <RadioButton GroupName="SvcFilter" Style="{StaticResource SegmentedToggleStyle}" Content="全部" IsChecked="{Binding ServiceFilterIndex, Converter={StaticResource TabEquals}, ConverterParameter=3}" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <Border DockPanel.Dock="Right"
+                            Width="220"
+                            Background="{StaticResource CardSurfaceBrush}"
+                            BorderBrush="{StaticResource SubtleBorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="6"
+                            Padding="8,0">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="&#xE721;" FontFamily="Segoe MDL2 Assets" FontSize="12" Opacity="0.55" VerticalAlignment="Center" Margin="0,0,6,0" />
+                            <TextBox Grid.Column="1" Text="{Binding ServiceSearchText, UpdateSourceTrigger=PropertyChanged}" BorderThickness="0" Background="Transparent" VerticalContentAlignment="Center" Height="30" ToolTip="按服务名、显示名或发布者筛选" />
+                        </Grid>
+                    </Border>
+                </DockPanel>
+
+                <Border Grid.Row="2" Style="{StaticResource CardBorderStyle}" Padding="0">
+                    <DataGrid Style="{StaticResource ModernDataGridStyle}" ItemsSource="{Binding FilteredServices}">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="显示名称" Binding="{Binding DisplayName}" Width="1.6*" ElementStyle="{StaticResource LeftAlignCellText}" />
+                            <DataGridTextColumn Header="服务名" Binding="{Binding ServiceName}" Width="1.0*" ElementStyle="{StaticResource LeftAlignCellText}" />
+                            <DataGridTemplateColumn Header="安全分级" Width="112">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <Border Background="{Binding SafetyTier, Converter={StaticResource ServiceTierBrush}}" CornerRadius="4" Padding="7,2" HorizontalAlignment="Left" VerticalAlignment="Center" ToolTip="{Binding ImpactNote}">
+                                            <TextBlock Text="{Binding SafetyTierText}" FontSize="11.5" />
+                                        </Border>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTemplateColumn Header="状态" Width="68">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <Border Background="{Binding RunningState, Converter={StaticResource ServiceRunningBrush}}" CornerRadius="4" Padding="7,2" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding RunningStateText}" FontSize="11.5" />
+                                        </Border>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTextColumn Header="启动类型" Binding="{Binding StartModeText}" Width="90" ElementStyle="{StaticResource LeftAlignCellText}" />
+                            <DataGridTextColumn Header="发布者" Binding="{Binding Publisher}" Width="1.1*" ElementStyle="{StaticResource LeftAlignCellText}" />
+                            <DataGridTemplateColumn Header="启动类型操作" Width="178">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Button Content="手动" Style="{StaticResource SmallActionButtonStyle}" IsEnabled="{Binding CanModify}" Command="{Binding DataContext.SetServiceManualCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}" Margin="0,0,4,0" ToolTip="{Binding ImpactNote}" />
+                                            <Button Content="禁用" Style="{StaticResource SmallActionButtonStyle}" IsEnabled="{Binding CanModify}" Command="{Binding DataContext.SetServiceDisabledCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}" Margin="0,0,4,0" ToolTip="{Binding ImpactNote}" />
+                                            <Button Content="自动" Style="{StaticResource SmallActionButtonStyle}" IsEnabled="{Binding CanModify}" Command="{Binding DataContext.SetServiceAutoCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}" ToolTip="{Binding ImpactNote}" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </Border>
+
+                <TextBlock Grid.Row="3" Margin="2,10,0,0" FontSize="12" Opacity="0.6" Text="核心系统服务已锁定只读保护；修改第三方或白名单服务时会按需请求单次管理员授权，所有修改均可在操作历史中撤销。" />
+            </Grid>
+
+            <!-- ==================== 6. 系统优化（电源计划 + HKCU 微调 + 第三方计划任务 + 休眠） ==================== -->
+            <Grid Grid.Row="1" Visibility="{Binding SelectedTabIndex, Converter={StaticResource TabToVis}, ConverterParameter=5}">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <DockPanel Grid.Row="0" Margin="0,0,0,14">
+                    <Button DockPanel.Dock="Right" Content="刷新" Style="{StaticResource SecondaryButtonStyle}" Command="{Binding RefreshOptimizationCommand}" />
+                    <TextBlock Text="系统优化" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center" />
+                </DockPanel>
+
+                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                    <StackPanel>
+                        <!-- 电源计划与休眠状态 -->
+                        <Grid Margin="0,0,0,14">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="1.5*" />
+                                <ColumnDefinition Width="12" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+
+                            <Border Grid.Column="0" Style="{StaticResource CardBorderStyle}">
+                                <StackPanel>
+                                    <TextBlock Text="电源计划（无需管理员权限）" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,10" />
+                                    <ItemsControl ItemsSource="{Binding PowerPlans}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <DockPanel Margin="0,4">
+                                                    <Button DockPanel.Dock="Right"
+                                                            Content="切换"
+                                                            Style="{StaticResource SmallActionButtonStyle}"
+                                                            Command="{Binding DataContext.ActivatePowerPlanCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                            CommandParameter="{Binding}" />
+                                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                        <Border Background="{Binding IsActive, Converter={StaticResource StatusBadgeBrush}}" CornerRadius="4" Padding="6,2" Margin="0,0,8,0">
+                                                            <TextBlock FontSize="11">
+                                                                <TextBlock.Style>
+                                                                    <Style TargetType="TextBlock">
+                                                                        <Setter Property="Text" Value="可用" />
+                                                                        <Style.Triggers>
+                                                                            <DataTrigger Binding="{Binding IsActive}" Value="True">
+                                                                                <Setter Property="Text" Value="当前" />
+                                                                            </DataTrigger>
+                                                                        </Style.Triggers>
+                                                                    </Style>
+                                                                </TextBlock.Style>
+                                                            </TextBlock>
+                                                        </Border>
+                                                        <TextBlock Text="{Binding FriendlyName}" VerticalAlignment="Center" />
+                                                    </StackPanel>
+                                                </DockPanel>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                            </Border>
+
+                            <Border Grid.Column="2" Style="{StaticResource CardBorderStyle}">
+                                <DockPanel LastChildFill="True">
+                                    <TextBlock DockPanel.Dock="Top" Text="休眠文件 (hiberfil.sys)" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,8" />
+                                    <Button DockPanel.Dock="Bottom"
+                                            Content="{Binding HibernateToggleText}"
+                                            Style="{StaticResource SecondaryButtonStyle}"
+                                            Command="{Binding ToggleHibernateCommand}"
+                                            HorizontalAlignment="Left"
+                                            Margin="0,12,0,0" />
+                                    <TextBlock Text="{Binding HibernateStatusText}" TextWrapping="Wrap" Opacity="0.82" VerticalAlignment="Top" />
+                                </DockPanel>
+                            </Border>
+                        </Grid>
+
+                        <!-- 日常流畅度与防打扰微调（纯 HKCU，免 UAC，可撤销） -->
+                        <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,14">
+                            <StackPanel>
+                                <TextBlock Text="体验与流畅度微调（当前用户生效，可随时撤销）" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,10" />
+                                <ItemsControl ItemsSource="{Binding SystemTweaks}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Margin="0,4" Padding="10,8" CornerRadius="6" Background="#08808080" BorderBrush="{StaticResource SubtleBorderBrush}" BorderThickness="1">
+                                                <DockPanel>
+                                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                                        <Border Background="{Binding IsApplied, Converter={StaticResource StatusBadgeBrush}}" CornerRadius="4" Padding="7,2" Margin="0,0,10,0">
+                                                            <TextBlock Text="{Binding StatusText}" FontSize="11.5" />
+                                                        </Border>
+                                                        <Button Content="切换"
+                                                                Style="{StaticResource SmallActionButtonStyle}"
+                                                                IsEnabled="{Binding IsSupportedOnCurrentOs}"
+                                                                Command="{Binding DataContext.ToggleSystemTweakCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                CommandParameter="{Binding}" />
+                                                    </StackPanel>
+                                                    <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                                                        <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="13" />
+                                                        <TextBlock Text="{Binding Description}" FontSize="11.5" Opacity="0.72" TextWrapping="Wrap" Margin="0,2,0,0" />
+                                                    </StackPanel>
+                                                </DockPanel>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- 第三方自启计划任务 -->
+                        <Border Style="{StaticResource CardBorderStyle}" Padding="0">
+                            <StackPanel>
+                                <TextBlock Text="第三方后台计划任务（已自动过滤 Windows 系统内置任务，修改按需请求 UAC）" FontSize="13.5" FontWeight="SemiBold" Margin="16,14,16,10" />
+                                <DataGrid Style="{StaticResource ModernDataGridStyle}"
+                                          ItemsSource="{Binding ScheduledTasks}"
+                                          MaxHeight="280">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="任务路径" Binding="{Binding TaskPath}" Width="1.6*" ElementStyle="{StaticResource LeftAlignCellText}" />
+                                        <DataGridTextColumn Header="触发时机" Binding="{Binding TriggerSummary}" Width="115" ElementStyle="{StaticResource LeftAlignCellText}" />
+                                        <DataGridTemplateColumn Header="状态" Width="74">
+                                            <DataGridTemplateColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <Border Background="{Binding IsEnabled, Converter={StaticResource StatusBadgeBrush}}" CornerRadius="4" Padding="7,2" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding EnabledStatusText}" FontSize="11.5" />
+                                                    </Border>
+                                                </DataTemplate>
+                                            </DataGridTemplateColumn.CellTemplate>
+                                        </DataGridTemplateColumn>
+                                        <DataGridTextColumn Header="执行程序" Binding="{Binding ExecutablePath}" Width="1.8*" ElementStyle="{StaticResource LeftAlignCellText}" />
+                                        <DataGridTemplateColumn Header="操作" Width="96">
+                                            <DataGridTemplateColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <Button Content="启用 / 禁用"
+                                                            Style="{StaticResource SmallActionButtonStyle}"
+                                                            Command="{Binding DataContext.ToggleScheduledTaskCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                            CommandParameter="{Binding}"
+                                                            VerticalAlignment="Center" />
+                                                </DataTemplate>
+                                            </DataGridTemplateColumn.CellTemplate>
+                                        </DataGridTemplateColumn>
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </Grid>
+
+            <!-- ==================== 7. 操作历史 ==================== -->
+            <Grid Grid.Row="1" Visibility="{Binding SelectedTabIndex, Converter={StaticResource TabToVis}, ConverterParameter=6}">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />

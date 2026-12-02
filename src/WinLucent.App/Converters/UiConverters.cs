@@ -5,6 +5,7 @@ using System.Windows.Media;
 using WinLucent.App.ViewModels;
 using WinLucent.Core.Diagnostics;
 using WinLucent.Core.Journal;
+using WinLucent.Core.Optimization;
 using WinLucent.Core.Telemetry;
 
 namespace WinLucent.App.Converters;
@@ -212,11 +213,51 @@ public sealed class ActionKindLabelConverter : IValueConverter
         ActionKind.IoPriorityLower => "降级 I/O",
         ActionKind.IoPriorityRestore => "恢复 I/O",
         ActionKind.RestartExplorer => "重启资源管理器",
+        ActionKind.ServiceStartModeChange => "调整服务",
+        ActionKind.ServiceStartModeUndo => "撤销服务",
+        ActionKind.ScheduledTaskToggle => "计划任务",
+        ActionKind.ScheduledTaskUndo => "撤销计划任务",
+        ActionKind.PowerPlanSwitch => "电源计划",
+        ActionKind.SystemTweakToggle => "系统微调",
+        ActionKind.HibernateToggle => "休眠设置",
         _ => value?.ToString() ?? "--"
     };
 
     public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
         Binding.DoNothing;
+}
+
+public sealed class ServiceTierBrushConverter : IValueConverter
+{
+    private static readonly SolidColorBrush ThirdPartyBrush = Freeze(Color.FromArgb(0x28, 0x00, 0x78, 0xD4));
+    private static readonly SolidColorBrush OptionalBrush = Freeze(Color.FromArgb(0x28, 0xD9, 0x77, 0x06));
+    private static readonly SolidColorBrush CoreBrush = Freeze(Color.FromArgb(0x1E, 0x80, 0x80, 0x80));
+
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture) => value switch
+    {
+        ServiceSafetyTier.ThirdParty => ThirdPartyBrush,
+        ServiceSafetyTier.SafeOptionalWindows => OptionalBrush,
+        _ => CoreBrush
+    };
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
+        Binding.DoNothing;
+
+    private static SolidColorBrush Freeze(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
+}
+
+public sealed class ServiceRunningBrushConverter : IValueConverter
+{
+    private static readonly SolidColorBrush RunningBrush = Freeze(Color.FromArgb(0x28, 0x10, 0xB9, 0x81));
+    private static readonly SolidColorBrush StoppedBrush = Freeze(Color.FromArgb(0x1E, 0x80, 0x80, 0x80));
+
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture) =>
+        value is ServiceRunningStateKind.Running ? RunningBrush : StoppedBrush;
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
+        Binding.DoNothing;
+
+    private static SolidColorBrush Freeze(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
 }
 
 public sealed class ActionStatusLabelConverter : IValueConverter

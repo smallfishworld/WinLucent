@@ -10,6 +10,7 @@ using WinLucent.Core.Runtime;
 using WinLucent.Core.Telemetry;
 using WinLucent.Platform.Windows.Cleanup;
 using WinLucent.Platform.Windows.Diagnostics;
+using WinLucent.Platform.Windows.Optimization;
 using WinLucent.Platform.Windows.Startup;
 using WinLucent.Platform.Windows.Telemetry;
 
@@ -22,6 +23,14 @@ public partial class App : Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        // 按需单次 UAC 提权子进程入口：执行完毕立即退出，不创建任何界面窗口
+        if (e.Args.Length >= 3 && string.Equals(e.Args[0], ElevatedOperationDispatcher.CliFlag, StringComparison.OrdinalIgnoreCase))
+        {
+            var exitCode = ElevatedOperationDispatcher.ExecuteElevatedEntrypoint(e.Args[1], e.Args[2]);
+            Shutdown(exitCode);
+            return;
+        }
+
         base.OnStartup(e);
 
         // 1. 启动系统版本与 x64 架构门禁检查
@@ -61,6 +70,9 @@ public partial class App : Application
         var diagnosticsCoordinator = new TwoStageDiagnosticsCoordinator(evaluator, fileSystemProbe, networkDriveProbe);
         var cleanupService = new WindowsCleanupService();
         var processActionService = new WindowsProcessActionService();
+        var serviceManager = new WindowsServiceManager();
+        var scheduledTaskManager = new WindowsScheduledTaskManager();
+        var systemOptimizer = new WindowsSystemOptimizer();
 
         MainWindow? window = null;
         var viewModel = new MainViewModel(
@@ -69,6 +81,9 @@ public partial class App : Application
             cleanupService: cleanupService,
             startupManager: startupManager,
             processActionService: processActionService,
+            serviceManager: serviceManager,
+            scheduledTaskManager: scheduledTaskManager,
+            systemOptimizer: systemOptimizer,
             actionCoordinator: _actionCoordinator,
             dispatcher: Dispatcher,
             confirmPreviewCallback: preview =>

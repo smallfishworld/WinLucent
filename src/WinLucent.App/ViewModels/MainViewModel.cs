@@ -6,6 +6,7 @@ using System.Windows.Threading;
 using WinLucent.Core.Cleanup;
 using WinLucent.Core.Diagnostics;
 using WinLucent.Core.Journal;
+using WinLucent.Core.Optimization;
 using WinLucent.Core.Startup;
 using WinLucent.Core.Telemetry;
 
@@ -57,6 +58,9 @@ public sealed class MainViewModel : ObservableObject
     private readonly ICleanupService _cleanupService;
     private readonly IStartupManager _startupManager;
     private readonly IProcessActionService _processActionService;
+    private readonly IWindowsServiceManager _serviceManager;
+    private readonly IScheduledTaskManager _scheduledTaskManager;
+    private readonly ISystemOptimizer _systemOptimizer;
     private readonly ActionCoordinator _actionCoordinator;
     private readonly Dispatcher _dispatcher;
     private readonly Func<ActionPreview, bool> _confirmPreviewCallback;
@@ -106,6 +110,18 @@ public sealed class MainViewModel : ObservableObject
     // 轻量结果提示条（默认隐藏）
     private string _bannerMessage = string.Empty;
 
+    // v0.2 系统服务与系统优化状态
+    private IReadOnlyList<WindowsServiceItem> _allServices = Array.Empty<WindowsServiceItem>();
+    private IReadOnlyList<WindowsServiceItem> _filteredServices = Array.Empty<WindowsServiceItem>();
+    private int _serviceFilterIndex; // 0=第三方, 1=可选白名单, 2=运行中, 3=全部
+    private string _serviceSearchText = string.Empty;
+    private string _servicesStatusText = "点击「刷新」加载系统服务（标准权限只读枚举，修改时按需请求单次管理员授权）。";
+    private bool _servicesLoadedOnce;
+
+    private string _hibernateStatusText = "检测中...";
+    private string _hibernateToggleText = "关闭休眠";
+    private bool _isHibernateEnabled;
+
     private IReadOnlyList<AppProcessGroup> _appGroups = Array.Empty<AppProcessGroup>();
     private IReadOnlyList<ProcessSample> _flatProcesses = Array.Empty<ProcessSample>();
 
@@ -121,9 +137,18 @@ public sealed class MainViewModel : ObservableObject
         private set => SetProperty(ref _flatProcesses, value);
     }
 
+    public IReadOnlyList<WindowsServiceItem> FilteredServices
+    {
+        get => _filteredServices;
+        private set => SetProperty(ref _filteredServices, value);
+    }
+
     public ObservableCollection<DiagnosticFinding> DiagnosticFindings { get; } = [];
     public ObservableCollection<CleanupCategoryItemViewModel> CleanupCategories { get; } = [];
     public ObservableCollection<StartupItem> StartupItems { get; } = [];
+    public ObservableCollection<PowerPlanItem> PowerPlans { get; } = [];
+    public ObservableCollection<SystemTweakItem> SystemTweaks { get; } = [];
+    public ObservableCollection<ScheduledTaskItem> ScheduledTasks { get; } = [];
     public ObservableCollection<ActionJournalRecord> HistoryRecords { get; } = [];
 
     public int SelectedTabIndex
@@ -131,12 +156,48 @@ public sealed class MainViewModel : ObservableObject
         get => _selectedTabIndex;
         set
         {
-            if (SetProperty(ref _selectedTabIndex, value) && value == 0 && _sampler.RingBuffer.Latest is { } latest)
+            if (SetProperty(ref _selectedTabIndex, value))
             {
-                ApplyProcessLists(latest);
+                if (value == 0 && _sampler.RingBuffer.Latest is { } latest)
+                {
+                    ApplyProcessLists(latest);
+                }
+                else if (value == 4 && !_servicesLoadedOnce)
+                {
+                    _servicesLoadedOnce = true;
+                    RefreshServicesCommand.Execute(null);
+                }
             }
         }
     }
+
+    public int ServiceFilterIndex
+    {
+        get => _serviceFilterIndex;
+        set
+        {
+            if (SetProperty(ref _serviceFilterIndex, value))
+            {
+                ApplyServiceFilter();
+            }
+        }
+    }
+
+    public string ServiceSearchText
+    {
+        get => _serviceSearchText;
+        set
+        {
+            if (SetProperty(ref _serviceSearchText, value))
+            {
+                ApplyServiceFilter();
+            }
+        }
+    }
+
+    public string ServicesStatusText { get => _servicesStatusText; private set => SetProperty(ref _servicesStatusText, value); }
+    public string HibernateStatusText { get => _hibernateStatusText; private set => SetProperty(ref _hibernateStatusText, value); }
+    public string HibernateToggleText { get => _hibernateToggleText; private set => SetProperty(ref _hibernateToggleText, value); }
 
     public bool IsAppGroupedView
     {
@@ -239,12 +300,26 @@ public sealed class MainViewModel : ObservableObject
     public RelayCommand RefreshHistoryCommand { get; }
     public AsyncRelayCommand UndoHistoryCommand { get; }
 
+    // v0.2 服务与系统优化命令
+    public AsyncRelayCommand RefreshServicesCommand { get; }
+    public AsyncRelayCommand SetServiceManualCommand { get; }
+    public AsyncRelayCommand SetServiceDisabledCommand { get; }
+    public AsyncRelayCommand SetServiceAutoCommand { get; }
+    public RelayCommand RefreshOptimizationCommand { get; }
+    public AsyncRelayCommand ActivatePowerPlanCommand { get; }
+    public AsyncRelayCommand ToggleSystemTweakCommand { get; }
+    public AsyncRelayCommand ToggleScheduledTaskCommand { get; }
+    public AsyncRelayCommand ToggleHibernateCommand { get; }
+
     public MainViewModel(
         TelemetrySamplerService sampler,
         TwoStageDiagnosticsCoordinator diagnostics,
         ICleanupService cleanupService,
         IStartupManager startupManager,
         IProcessActionService processActionService,
+        IWindowsServiceManager serviceManager,
+        IScheduledTaskManager scheduledTaskManager,
+        ISystemOptimizer systemOptimizer,
         ActionCoordinator actionCoordinator,
         Dispatcher dispatcher,
         Func<ActionPreview, bool> confirmPreviewCallback,
@@ -255,6 +330,9 @@ public sealed class MainViewModel : ObservableObject
         _cleanupService = cleanupService;
         _startupManager = startupManager;
         _processActionService = processActionService;
+        _serviceManager = serviceManager;
+        _scheduledTaskManager = scheduledTaskManager;
+        _systemOptimizer = systemOptimizer;
         _actionCoordinator = actionCoordinator;
         _dispatcher = dispatcher;
         _confirmPreviewCallback = confirmPreviewCallback;
@@ -280,9 +358,20 @@ public sealed class MainViewModel : ObservableObject
         RefreshHistoryCommand = new RelayCommand(LoadHistory);
         UndoHistoryCommand = new AsyncRelayCommand(ExecuteUndoHistoryAsync);
 
+        RefreshServicesCommand = new AsyncRelayCommand(ExecuteRefreshServicesAsync);
+        SetServiceManualCommand = new AsyncRelayCommand(p => ExecuteChangeServiceStartModeAsync(p, ServiceStartModeKind.Manual));
+        SetServiceDisabledCommand = new AsyncRelayCommand(p => ExecuteChangeServiceStartModeAsync(p, ServiceStartModeKind.Disabled));
+        SetServiceAutoCommand = new AsyncRelayCommand(p => ExecuteChangeServiceStartModeAsync(p, ServiceStartModeKind.Automatic));
+        RefreshOptimizationCommand = new RelayCommand(LoadOptimizationPage);
+        ActivatePowerPlanCommand = new AsyncRelayCommand(ExecuteActivatePowerPlanAsync);
+        ToggleSystemTweakCommand = new AsyncRelayCommand(ExecuteToggleSystemTweakAsync);
+        ToggleScheduledTaskCommand = new AsyncRelayCommand(ExecuteToggleScheduledTaskAsync);
+        ToggleHibernateCommand = new AsyncRelayCommand(ExecuteToggleHibernateAsync);
+
         _sampler.FrameCaptured += OnTelemetryFrameCaptured;
 
         LoadStartupItems();
+        LoadOptimizationPage();
         LoadHistory();
     }
 
@@ -792,11 +881,24 @@ public sealed class MainViewModel : ObservableObject
             return;
         }
 
-        // 支持撤销磁盘 I/O 优先级降级
-        if (record.Kind == ActionKind.IoPriorityLower)
+        // 支持撤销磁盘 I/O 优先级降级、系统服务、计划任务、电源计划与体验微调
+        switch (record.Kind)
         {
-            await ExecuteUndoIoPriorityAsync(record);
-            return;
+            case ActionKind.IoPriorityLower:
+                await ExecuteUndoIoPriorityAsync(record);
+                return;
+            case ActionKind.ServiceStartModeChange:
+                await ExecuteUndoServiceAsync(record);
+                return;
+            case ActionKind.ScheduledTaskToggle:
+                await ExecuteUndoScheduledTaskAsync(record);
+                return;
+            case ActionKind.PowerPlanSwitch:
+                await ExecuteUndoPowerPlanAsync(record);
+                return;
+            case ActionKind.SystemTweakToggle:
+                await ExecuteUndoSystemTweakAsync(record);
+                return;
         }
 
         if (!record.Metadata.TryGetValue("startupSource", out var sourceStr) ||
@@ -888,6 +990,459 @@ public sealed class MainViewModel : ObservableObject
             confirmed);
 
         BannerMessage = outcome.Summary;
+        LoadHistory();
+    }
+
+    // ==================== v0.2 系统服务与系统优化 ====================
+
+    private async Task ExecuteRefreshServicesAsync()
+    {
+        ServicesStatusText = "正在枚举系统服务与数字签名...";
+        var all = await Task.Run(() => _serviceManager.EnumerateAll());
+        _allServices = all;
+        ApplyServiceFilter();
+
+        var thirdPartyCount = all.Count(s => s.SafetyTier == ServiceSafetyTier.ThirdParty);
+        var optionalCount = all.Count(s => s.SafetyTier == ServiceSafetyTier.SafeOptionalWindows);
+        ServicesStatusText = $"共 {all.Count} 项服务（第三方 {thirdPartyCount} · 可选白名单 {optionalCount} · 核心受保护 {all.Count - thirdPartyCount - optionalCount}）";
+    }
+
+    private void ApplyServiceFilter()
+    {
+        IEnumerable<WindowsServiceItem> src = _serviceFilterIndex switch
+        {
+            0 => _allServices.Where(s => s.SafetyTier == ServiceSafetyTier.ThirdParty),
+            1 => _allServices.Where(s => s.SafetyTier == ServiceSafetyTier.SafeOptionalWindows),
+            2 => _allServices.Where(s => s.RunningState == ServiceRunningStateKind.Running),
+            _ => _allServices
+        };
+
+        var q = _serviceSearchText.Trim();
+        if (!string.IsNullOrEmpty(q))
+        {
+            src = src.Where(s =>
+                s.ServiceName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                s.DisplayName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                s.Publisher.Contains(q, StringComparison.OrdinalIgnoreCase));
+        }
+
+        FilteredServices = src.ToList();
+    }
+
+    private async Task ExecuteChangeServiceStartModeAsync(object? parameter, ServiceStartModeKind targetMode)
+    {
+        if (parameter is not WindowsServiceItem item || !item.CanModify)
+        {
+            return;
+        }
+
+        var modeText = targetMode switch
+        {
+            ServiceStartModeKind.Manual => "手动",
+            ServiceStartModeKind.Disabled => "已禁用",
+            ServiceStartModeKind.Automatic => "自动",
+            _ => targetMode.ToString()
+        };
+
+        var preview = new ActionPreview(
+            ActionId: Guid.NewGuid(),
+            Kind: ActionKind.ServiceStartModeChange,
+            Title: $"修改服务启动类型 → {modeText}",
+            Summary: $"将服务「{item.DisplayName}」({item.ServiceName}) 从 {item.StartModeText} 改为 {modeText}",
+            IsReversible: true,
+            RiskDisclosure: $"{item.ImpactNote} 执行时将弹出一次 Windows 管理员授权 (UAC)，完成后可在「操作历史」一键撤销恢复。",
+            Items: [new ActionPreviewItem(item.ServiceName, $"{item.DisplayName} ({item.ServiceName})", $"{item.StartModeText} → {modeText}", item.SafetyTierText)],
+            CreatedAtUtc: DateTimeOffset.UtcNow);
+
+        var confirmed = _confirmPreviewCallback(preview);
+        var outcome = await _actionCoordinator.ExecuteConfirmedAsync(
+            new ActionExecutionRequest(
+                preview,
+                PreVerifyAsync: _ => Task.FromResult(item.CanModify),
+                ExecuteAsync: async ct =>
+                {
+                    var res = await _serviceManager.SetStartModeAsync(item.ServiceName, targetMode, ct);
+                    var meta = new Dictionary<string, string>
+                    {
+                        ["serviceName"] = item.ServiceName,
+                        ["displayName"] = item.DisplayName,
+                        ["previousStartMode"] = res.PreviousStartMode.ToString(),
+                        ["appliedStartMode"] = res.AppliedStartMode.ToString()
+                    };
+                    var status = res.Succeeded
+                        ? ActionStatus.Completed
+                        : (res.UserCancelledUac ? ActionStatus.NotApplied : ActionStatus.Failed);
+                    return new ActionExecutionOutcome(preview.ActionId, status, res.Message, CanUndo: res.Succeeded, Metadata: meta);
+                }),
+            confirmed);
+
+        BannerMessage = outcome.Summary;
+        await ExecuteRefreshServicesAsync();
+        LoadHistory();
+    }
+
+    private void LoadOptimizationPage()
+    {
+        PowerPlans.Clear();
+        foreach (var plan in _systemOptimizer.EnumeratePowerPlans())
+        {
+            PowerPlans.Add(plan);
+        }
+
+        SystemTweaks.Clear();
+        foreach (var tweak in _systemOptimizer.GetSystemTweaks())
+        {
+            SystemTweaks.Add(tweak);
+        }
+
+        ScheduledTasks.Clear();
+        foreach (var task in _scheduledTaskManager.EnumerateThirdPartyTasks())
+        {
+            ScheduledTasks.Add(task);
+        }
+
+        var hiber = _systemOptimizer.GetHibernateStatus();
+        _isHibernateEnabled = hiber.IsEnabled;
+        HibernateStatusText = hiber.IsEnabled
+            ? $"已启用（hiberfil.sys 占用 {ByteFormatHelper.FormatBytes(hiber.HiberFileBytes)}）"
+            : "已关闭（未占用系统盘休眠空间）";
+        HibernateToggleText = hiber.IsEnabled ? "关闭休眠（释放空间）" : "重新启用休眠";
+    }
+
+    private async Task ExecuteActivatePowerPlanAsync(object? parameter)
+    {
+        if (parameter is not PowerPlanItem plan || plan.IsActive)
+        {
+            return;
+        }
+
+        var prevActive = PowerPlans.FirstOrDefault(p => p.IsActive);
+        var preview = new ActionPreview(
+            ActionId: Guid.NewGuid(),
+            Kind: ActionKind.PowerPlanSwitch,
+            Title: "切换电源计划",
+            Summary: $"将电源计划切换为「{plan.FriendlyName}」",
+            IsReversible: true,
+            RiskDisclosure: "无需管理员权限，立即生效；高性能模式在笔记本电池供电下会增加耗电，随时可从操作历史恢复。",
+            Items: [new ActionPreviewItem(plan.SchemeGuid.ToString(), plan.FriendlyName, $"{prevActive?.FriendlyName ?? "原方案"} → {plan.FriendlyName}")],
+            CreatedAtUtc: DateTimeOffset.UtcNow);
+
+        var confirmed = _confirmPreviewCallback(preview);
+        var outcome = await _actionCoordinator.ExecuteConfirmedAsync(
+            new ActionExecutionRequest(
+                preview,
+                PreVerifyAsync: _ => Task.FromResult(true),
+                ExecuteAsync: _ =>
+                {
+                    var res = _systemOptimizer.SetActivePowerPlan(plan.SchemeGuid);
+                    var meta = new Dictionary<string, string>
+                    {
+                        ["previousSchemeGuid"] = (prevActive?.SchemeGuid ?? Guid.Empty).ToString(),
+                        ["previousSchemeName"] = prevActive?.FriendlyName ?? string.Empty
+                    };
+                    return Task.FromResult(new ActionExecutionOutcome(
+                        preview.ActionId,
+                        res.Succeeded ? ActionStatus.Completed : ActionStatus.Failed,
+                        res.Message,
+                        CanUndo: res.Succeeded && prevActive is not null,
+                        Metadata: meta));
+                }),
+            confirmed);
+
+        BannerMessage = outcome.Summary;
+        LoadOptimizationPage();
+        LoadHistory();
+    }
+
+    private async Task ExecuteToggleSystemTweakAsync(object? parameter)
+    {
+        if (parameter is not SystemTweakItem tweak || !tweak.IsSupportedOnCurrentOs)
+        {
+            return;
+        }
+
+        var targetApply = !tweak.IsApplied;
+        var verb = targetApply ? "应用优化" : "恢复默认";
+        var extraNote = tweak.RequiresExplorerRestart ? "修改后需重启文件管理器即可生效。" : "修改后立即生效。";
+
+        var preview = new ActionPreview(
+            ActionId: Guid.NewGuid(),
+            Kind: ActionKind.SystemTweakToggle,
+            Title: $"{verb}：{tweak.Title}",
+            Summary: $"{verb}「{tweak.Title}」",
+            IsReversible: true,
+            RiskDisclosure: $"仅修改当前用户配置（HKCU），无需管理员权限，支持一键撤销恢复。{extraNote}",
+            Items: [new ActionPreviewItem(tweak.Id.ToString(), tweak.Title, $"{tweak.StatusText} → {(targetApply ? "已优化" : "系统默认")}")],
+            CreatedAtUtc: DateTimeOffset.UtcNow);
+
+        var confirmed = _confirmPreviewCallback(preview);
+        var outcome = await _actionCoordinator.ExecuteConfirmedAsync(
+            new ActionExecutionRequest(
+                preview,
+                PreVerifyAsync: _ => Task.FromResult(true),
+                ExecuteAsync: _ =>
+                {
+                    var res = _systemOptimizer.SetSystemTweak(tweak.Id, targetApply);
+                    var meta = new Dictionary<string, string>
+                    {
+                        ["tweakId"] = tweak.Id.ToString(),
+                        ["tweakTitle"] = tweak.Title,
+                        ["previousApplied"] = tweak.IsApplied.ToString()
+                    };
+                    return Task.FromResult(new ActionExecutionOutcome(
+                        preview.ActionId,
+                        res.Succeeded ? ActionStatus.Completed : ActionStatus.Failed,
+                        res.Message,
+                        CanUndo: res.Succeeded,
+                        Metadata: meta));
+                }),
+            confirmed);
+
+        BannerMessage = outcome.Summary;
+        LoadOptimizationPage();
+        LoadHistory();
+    }
+
+    private async Task ExecuteToggleScheduledTaskAsync(object? parameter)
+    {
+        if (parameter is not ScheduledTaskItem task)
+        {
+            return;
+        }
+
+        var targetEnable = !task.IsEnabled;
+        var verb = targetEnable ? "启用" : "禁用";
+
+        var preview = new ActionPreview(
+            ActionId: Guid.NewGuid(),
+            Kind: ActionKind.ScheduledTaskToggle,
+            Title: $"{verb}第三方计划任务",
+            Summary: $"{verb}计划任务「{task.TaskPath}」",
+            IsReversible: true,
+            RiskDisclosure: "仅针对非 Windows 核心的第三方计划任务，执行时将请求一次管理员授权 (UAC)，支持操作历史一键撤销。",
+            Items: [new ActionPreviewItem(task.TaskPath, task.TaskPath, $"{task.EnabledStatusText} → {(targetEnable ? "已启用" : "已禁用")}", task.TriggerSummary)],
+            CreatedAtUtc: DateTimeOffset.UtcNow);
+
+        var confirmed = _confirmPreviewCallback(preview);
+        var outcome = await _actionCoordinator.ExecuteConfirmedAsync(
+            new ActionExecutionRequest(
+                preview,
+                PreVerifyAsync: _ => Task.FromResult(true),
+                ExecuteAsync: async ct =>
+                {
+                    var res = await _scheduledTaskManager.SetTaskEnabledAsync(task.TaskPath, targetEnable, ct);
+                    var meta = new Dictionary<string, string>
+                    {
+                        ["taskPath"] = task.TaskPath,
+                        ["previousEnabled"] = task.IsEnabled.ToString()
+                    };
+                    var status = res.Succeeded
+                        ? ActionStatus.Completed
+                        : (res.UserCancelledUac ? ActionStatus.NotApplied : ActionStatus.Failed);
+                    return new ActionExecutionOutcome(preview.ActionId, status, res.Message, CanUndo: res.Succeeded, Metadata: meta);
+                }),
+            confirmed);
+
+        BannerMessage = outcome.Summary;
+        LoadOptimizationPage();
+        LoadHistory();
+    }
+
+    private async Task ExecuteToggleHibernateAsync()
+    {
+        var targetEnable = !_isHibernateEnabled;
+        var verb = targetEnable ? "启用" : "关闭";
+
+        var preview = new ActionPreview(
+            ActionId: Guid.NewGuid(),
+            Kind: ActionKind.HibernateToggle,
+            Title: $"{verb}系统休眠",
+            Summary: $"{verb} Windows 休眠功能（powercfg /hibernate {(targetEnable ? "on" : "off")}）",
+            IsReversible: true,
+            RiskDisclosure: targetEnable
+                ? "将重新创建 hiberfil.sys 并恢复休眠与快速启动，需要一次管理员授权 (UAC)。"
+                : "关闭休眠会删除 hiberfil.sys 释放数 GiB 系统盘空间，同时停用“休眠”和“快速启动”，需要一次管理员授权 (UAC)。",
+            Items: [new ActionPreviewItem("hibernate", "系统休眠 (hiberfil.sys)", HibernateStatusText)],
+            CreatedAtUtc: DateTimeOffset.UtcNow);
+
+        var confirmed = _confirmPreviewCallback(preview);
+        var outcome = await _actionCoordinator.ExecuteConfirmedAsync(
+            new ActionExecutionRequest(
+                preview,
+                PreVerifyAsync: _ => Task.FromResult(true),
+                ExecuteAsync: async ct =>
+                {
+                    var res = await _systemOptimizer.SetHibernateEnabledAsync(targetEnable, ct);
+                    var status = res.Succeeded
+                        ? ActionStatus.Completed
+                        : (res.UserCancelledUac ? ActionStatus.NotApplied : ActionStatus.Failed);
+                    return new ActionExecutionOutcome(preview.ActionId, status, res.Message, CanUndo: false);
+                }),
+            confirmed);
+
+        BannerMessage = outcome.Summary;
+        LoadOptimizationPage();
+        LoadHistory();
+    }
+
+    private async Task ExecuteUndoServiceAsync(ActionJournalRecord record)
+    {
+        if (record.Metadata is null ||
+            !record.Metadata.TryGetValue("serviceName", out var svcName) ||
+            !record.Metadata.TryGetValue("previousStartMode", out var prevStr) ||
+            !Enum.TryParse<ServiceStartModeKind>(prevStr, out var prevMode))
+        {
+            BannerMessage = "该服务记录缺少原始启动类型，无法撤销。";
+            return;
+        }
+
+        var preview = new ActionPreview(
+            ActionId: Guid.NewGuid(),
+            Kind: ActionKind.ServiceStartModeUndo,
+            Title: "撤销服务启动类型修改",
+            Summary: $"将服务「{svcName}」恢复为原始启动类型 ({prevMode})",
+            IsReversible: false,
+            RiskDisclosure: "恢复系统服务启动类型需要一次管理员授权 (UAC)。",
+            Items: [new ActionPreviewItem(svcName, svcName, $"恢复为 {prevMode}")],
+            CreatedAtUtc: DateTimeOffset.UtcNow);
+
+        var confirmed = _confirmPreviewCallback(preview);
+        var outcome = await _actionCoordinator.ExecuteConfirmedAsync(
+            new ActionExecutionRequest(
+                preview,
+                PreVerifyAsync: _ => Task.FromResult(true),
+                ExecuteAsync: async ct =>
+                {
+                    var res = await _serviceManager.SetStartModeAsync(svcName, prevMode, ct);
+                    var status = res.Succeeded
+                        ? ActionStatus.Completed
+                        : (res.UserCancelledUac ? ActionStatus.NotApplied : ActionStatus.Failed);
+                    return new ActionExecutionOutcome(preview.ActionId, status, res.Message, CanUndo: false);
+                }),
+            confirmed);
+
+        BannerMessage = outcome.Summary;
+        await ExecuteRefreshServicesAsync();
+        LoadHistory();
+    }
+
+    private async Task ExecuteUndoScheduledTaskAsync(ActionJournalRecord record)
+    {
+        if (record.Metadata is null ||
+            !record.Metadata.TryGetValue("taskPath", out var taskPath) ||
+            !record.Metadata.TryGetValue("previousEnabled", out var prevStr) ||
+            !bool.TryParse(prevStr, out var prevEnabled))
+        {
+            BannerMessage = "该计划任务记录缺少原始状态，无法撤销。";
+            return;
+        }
+
+        var preview = new ActionPreview(
+            ActionId: Guid.NewGuid(),
+            Kind: ActionKind.ScheduledTaskUndo,
+            Title: "撤销计划任务修改",
+            Summary: $"将计划任务「{taskPath}」恢复为{(prevEnabled ? "已启用" : "已禁用")}",
+            IsReversible: false,
+            RiskDisclosure: "恢复计划任务状态需要一次管理员授权 (UAC)。",
+            Items: [new ActionPreviewItem(taskPath, taskPath, $"恢复为 {(prevEnabled ? "已启用" : "已禁用")}")],
+            CreatedAtUtc: DateTimeOffset.UtcNow);
+
+        var confirmed = _confirmPreviewCallback(preview);
+        var outcome = await _actionCoordinator.ExecuteConfirmedAsync(
+            new ActionExecutionRequest(
+                preview,
+                PreVerifyAsync: _ => Task.FromResult(true),
+                ExecuteAsync: async ct =>
+                {
+                    var res = await _scheduledTaskManager.SetTaskEnabledAsync(taskPath, prevEnabled, ct);
+                    var status = res.Succeeded
+                        ? ActionStatus.Completed
+                        : (res.UserCancelledUac ? ActionStatus.NotApplied : ActionStatus.Failed);
+                    return new ActionExecutionOutcome(preview.ActionId, status, res.Message, CanUndo: false);
+                }),
+            confirmed);
+
+        BannerMessage = outcome.Summary;
+        LoadOptimizationPage();
+        LoadHistory();
+    }
+
+    private async Task ExecuteUndoPowerPlanAsync(ActionJournalRecord record)
+    {
+        if (record.Metadata is null ||
+            !record.Metadata.TryGetValue("previousSchemeGuid", out var guidStr) ||
+            !Guid.TryParse(guidStr, out var prevGuid) ||
+            prevGuid == Guid.Empty)
+        {
+            BannerMessage = "该电源计划记录缺少原方案标识，无法撤销。";
+            return;
+        }
+
+        record.Metadata.TryGetValue("previousSchemeName", out var prevName);
+        var preview = new ActionPreview(
+            ActionId: Guid.NewGuid(),
+            Kind: ActionKind.PowerPlanSwitch,
+            Title: "恢复原电源计划",
+            Summary: $"恢复电源计划至「{prevName}」",
+            IsReversible: false,
+            RiskDisclosure: "无需管理员权限，立即生效。",
+            Items: [new ActionPreviewItem(prevGuid.ToString(), prevName ?? prevGuid.ToString(), "恢复原电源计划")],
+            CreatedAtUtc: DateTimeOffset.UtcNow);
+
+        var confirmed = _confirmPreviewCallback(preview);
+        var outcome = await _actionCoordinator.ExecuteConfirmedAsync(
+            new ActionExecutionRequest(
+                preview,
+                PreVerifyAsync: _ => Task.FromResult(true),
+                ExecuteAsync: _ =>
+                {
+                    var res = _systemOptimizer.SetActivePowerPlan(prevGuid);
+                    return Task.FromResult(new ActionExecutionOutcome(preview.ActionId, res.Succeeded ? ActionStatus.Completed : ActionStatus.Failed, res.Message, CanUndo: false));
+                }),
+            confirmed);
+
+        BannerMessage = outcome.Summary;
+        LoadOptimizationPage();
+        LoadHistory();
+    }
+
+    private async Task ExecuteUndoSystemTweakAsync(ActionJournalRecord record)
+    {
+        if (record.Metadata is null ||
+            !record.Metadata.TryGetValue("tweakId", out var idStr) ||
+            !Enum.TryParse<SystemTweakId>(idStr, out var tweakId) ||
+            !record.Metadata.TryGetValue("previousApplied", out var prevStr) ||
+            !bool.TryParse(prevStr, out var prevApplied))
+        {
+            BannerMessage = "该系统微调记录缺少原始状态，无法撤销。";
+            return;
+        }
+
+        record.Metadata.TryGetValue("tweakTitle", out var title);
+        var preview = new ActionPreview(
+            ActionId: Guid.NewGuid(),
+            Kind: ActionKind.SystemTweakToggle,
+            Title: "撤销系统微调",
+            Summary: $"将「{title ?? tweakId.ToString()}」恢复至修改前状态",
+            IsReversible: false,
+            RiskDisclosure: "仅恢复当前用户配置，无需管理员权限。",
+            Items: [new ActionPreviewItem(tweakId.ToString(), title ?? tweakId.ToString(), prevApplied ? "恢复已优化" : "恢复系统默认")],
+            CreatedAtUtc: DateTimeOffset.UtcNow);
+
+        var confirmed = _confirmPreviewCallback(preview);
+        var outcome = await _actionCoordinator.ExecuteConfirmedAsync(
+            new ActionExecutionRequest(
+                preview,
+                PreVerifyAsync: _ => Task.FromResult(true),
+                ExecuteAsync: _ =>
+                {
+                    var res = _systemOptimizer.SetSystemTweak(tweakId, prevApplied);
+                    return Task.FromResult(new ActionExecutionOutcome(preview.ActionId, res.Succeeded ? ActionStatus.Completed : ActionStatus.Failed, res.Message, CanUndo: false));
+                }),
+            confirmed);
+
+        BannerMessage = outcome.Summary;
+        LoadOptimizationPage();
         LoadHistory();
     }
 }
