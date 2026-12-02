@@ -8,10 +8,12 @@ namespace WinLucent.Core.Diagnostics;
 public sealed class TwoStageDiagnosticsCoordinator
 {
     private readonly DiagnosticRuleEvaluator _evaluator;
+    private readonly IFileSystemProbe? _fileSystemProbe;
 
-    public TwoStageDiagnosticsCoordinator(DiagnosticRuleEvaluator evaluator)
+    public TwoStageDiagnosticsCoordinator(DiagnosticRuleEvaluator evaluator, IFileSystemProbe? fileSystemProbe = null)
     {
         _evaluator = evaluator ?? throw new ArgumentNullException(nameof(evaluator));
+        _fileSystemProbe = fileSystemProbe;
     }
 
     public DiagnosticReport RunInstantReplay(TelemetryRingBuffer ringBuffer)
@@ -20,33 +22,63 @@ public sealed class TwoStageDiagnosticsCoordinator
 
         var recent60 = ringBuffer.GetRecentWindow(TimeSpan.FromSeconds(60));
         var trailing1s = ringBuffer.GetTrailingContiguous1sFrames(DiagnosticRuleEvaluator.RequiredWindowSamples);
+        var probeResult = _fileSystemProbe?.RunOnce();
 
-        string? spikeNote = null;
+        var spikeNotes = new List<string>();
         if (recent60.Count > 0)
         {
-            var peakFrame = recent60.MaxBy(f => f.System.CpuUsagePercent)!;
             var latestFrame = recent60[^1];
-            var secondsAgo = Math.Max(0, (int)(latestFrame.TimestampUtc - peakFrame.TimestampUtc).TotalSeconds);
 
-            if (peakFrame.System.CpuUsagePercent >= DiagnosticRuleEvaluator.SystemCpuHighThresholdPercent &&
+            // 1. CPU 尖峰回放
+            var peakCpuFrame = recent60.MaxBy(f => f.System.CpuUsagePercent)!;
+            var cpuSecAgo = Math.Max(0, (int)(latestFrame.TimestampUtc - peakCpuFrame.TimestampUtc).TotalSeconds);
+            if (peakCpuFrame.System.CpuUsagePercent >= DiagnosticRuleEvaluator.SystemCpuHighThresholdPercent &&
                 latestFrame.System.CpuUsagePercent < 50.0 &&
-                secondsAgo >= 3)
+                cpuSecAgo >= 3)
             {
-                var topProc = peakFrame.AppGroups.FirstOrDefault();
+                var topProc = peakCpuFrame.AppGroups.FirstOrDefault();
                 var culpritText = topProc is not null
-                    ? $"，主要占用为 {topProc.DisplayName}（{topProc.TotalCpuPercent:F1}%）"
+                    ? $"（主要占用：{topProc.DisplayName} {topProc.TotalCpuPercent:F1}%）"
                     : string.Empty;
-                spikeNote = $"约 {secondsAgo} 秒前曾出现 CPU 峰值 {peakFrame.System.CpuUsagePercent:F1}%{culpritText}，当前实时负载已回落至 {latestFrame.System.CpuUsagePercent:F1}%。";
+                spikeNotes.Add($"约 {cpuSecAgo} 秒前出现 CPU 峰值 {peakCpuFrame.System.CpuUsagePercent:F1}%{culpritText}，当前已回落至 {latestFrame.System.CpuUsagePercent:F1}%。");
+            }
+
+            // 2. 磁盘 I/O 高延迟尖峰回放
+            var peakDiskFrame = recent60
+                .Where(f => f.System.EffectiveDiskLatencyMs.IsAvailable)
+                .MaxBy(f => f.System.EffectiveDiskLatencyMs.Value);
+
+            if (peakDiskFrame is not null && peakDiskFrame.System.EffectiveDiskLatencyMs.Value >= DiagnosticRuleEvaluator.DiskLatencySevereMs)
+            {
+                var ioSecAgo = Math.Max(0, (int)(latestFrame.TimestampUtc - peakDiskFrame.TimestampUtc).TotalSeconds);
+                var currentLat = latestFrame.System.EffectiveDiskLatencyMs.IsAvailable ? latestFrame.System.EffectiveDiskLatencyMs.Value : 0.0;
+                if (ioSecAgo >= 2 && currentLat < DiagnosticRuleEvaluator.DiskLatencyWarningMs)
+                {
+                    var topIoGroup = peakDiskFrame.AppGroups
+                        .OrderByDescending(g => (g.TotalDiskReadBytesPerSec + g.TotalDiskWriteBytesPerSec) + (g.TotalIoOpsPerSec * 4096.0))
+                        .FirstOrDefault();
+                    var ioCulprit = topIoGroup is not null ? $"（主要 I/O：{topIoGroup.DisplayName}）" : string.Empty;
+                    spikeNotes.Add($"约 {ioSecAgo} 秒前出现磁盘高延迟峰值 {peakDiskFrame.System.EffectiveDiskLatencyMs.Value:F1} ms{ioCulprit}，当前已回落至 {currentLat:F1} ms。");
+                }
+            }
+
+            // 3. 文件管理器卡顿事件回放
+            var explorerStallFrame = recent60.LastOrDefault(f =>
+                f.System.ExplorerHealth is { IsRunning: true } eh &&
+                (eh.IsAnyWindowHung || eh.MaxResponseLatencyMs >= DiagnosticRuleEvaluator.ExplorerSlowResponseMs));
+            if (explorerStallFrame is not null)
+            {
+                var expSecAgo = Math.Max(0, (int)(latestFrame.TimestampUtc - explorerStallFrame.TimestampUtc).TotalSeconds);
+                spikeNotes.Add($"约 {expSecAgo} 秒前探测到文件管理器响应阻塞（{explorerStallFrame.System.ExplorerHealth!.MaxResponseLatencyMs:F0} ms）。");
             }
         }
 
-        // 若尾部有完整 10 个连续 1s 帧直接评估，否则尝试从过去 60 秒里找到最近一段连续 10 帧或评估尾部
         var windowToEvaluate = trailing1s;
         var windowLabel = trailing1s.Count >= DiagnosticRuleEvaluator.RequiredWindowSamples
-            ? "即时回放（最近连续 10 秒实时窗口）"
-            : "即时回放（过去 60 秒滚动缓冲）";
+            ? "即时回放（最近连续 10 秒窗口）"
+            : "即时回放（过去 60 秒缓冲）";
 
-        var findings = _evaluator.EvaluateWindow(windowToEvaluate, windowLabel);
+        var findings = _evaluator.EvaluateWindow(windowToEvaluate, windowLabel, probeResult);
         var needsLive = trailing1s.Count < DiagnosticRuleEvaluator.RequiredWindowSamples;
 
         return new DiagnosticReport(
@@ -54,8 +86,9 @@ public sealed class TwoStageDiagnosticsCoordinator
             GeneratedAtUtc: DateTimeOffset.UtcNow,
             Valid1sSampleCount: trailing1s.Count,
             NeedsLiveVerification: needsLive,
-            HistoricalSpikeNote: spikeNote,
-            Findings: findings);
+            HistoricalSpikeNote: spikeNotes.Count > 0 ? string.Join("\n", spikeNotes) : null,
+            Findings: findings,
+            FileSystemProbe: probeResult);
     }
 
     public async Task<DiagnosticReport> RunLiveVerificationAsync(
@@ -118,13 +151,15 @@ public sealed class TwoStageDiagnosticsCoordinator
             snapshot = collected.ToList();
         }
 
-        var findings = _evaluator.EvaluateWindow(snapshot, "实时复核（10 秒连续前台采样）");
+        var probeResult = _fileSystemProbe?.RunOnce();
+        var findings = _evaluator.EvaluateWindow(snapshot, "实时复核（10 秒连续采样）", probeResult);
         return new DiagnosticReport(
             Phase: DiagnosticPhase.LiveVerification,
             GeneratedAtUtc: DateTimeOffset.UtcNow,
             Valid1sSampleCount: snapshot.Count,
             NeedsLiveVerification: false,
             HistoricalSpikeNote: null,
-            Findings: findings);
+            Findings: findings,
+            FileSystemProbe: probeResult);
     }
 }

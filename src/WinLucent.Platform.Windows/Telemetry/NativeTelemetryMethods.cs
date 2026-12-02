@@ -8,6 +8,8 @@ internal static unsafe partial class NativeTelemetryMethods
     public const uint StatusInfoLengthMismatch = 0xC0000004;
     public const uint ProcessQueryLimitedInformation = 0x1000;
     public const uint PdhFmtDouble = 0x00000200;
+    public const uint WmNull = 0x0000;
+    public const uint SmtoAbortIfHung = 0x0002;
 
     [StructLayout(LayoutKind.Sequential)]
     public struct FileTime
@@ -75,6 +77,9 @@ internal static unsafe partial class NativeTelemetryMethods
         [FieldOffset(0x50)] public nint UniqueProcessId;
         [FieldOffset(0x58)] public nint InheritedFromUniqueProcessId;
         [FieldOffset(0x64)] public uint SessionId;
+        [FieldOffset(0xD0)] public long ReadOperationCount;
+        [FieldOffset(0xD8)] public long WriteOperationCount;
+        [FieldOffset(0xE0)] public long OtherOperationCount;
         [FieldOffset(0xE8)] public long ReadTransferCount;
         [FieldOffset(0xF0)] public long WriteTransferCount;
     }
@@ -153,6 +158,23 @@ internal static unsafe partial class NativeTelemetryMethods
     public static partial bool EnumWindows(
         delegate* unmanaged[Stdcall]<nint, nint, int> lpEnumFunc,
         nint lParam);
+
+    [LibraryImport("user32.dll", EntryPoint = "GetClassNameW", SetLastError = true)]
+    public static partial int GetClassName(nint hWnd, ushort* lpClassName, int nMaxCount);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool IsHungAppWindow(nint hWnd);
+
+    [LibraryImport("user32.dll", EntryPoint = "SendMessageTimeoutW", SetLastError = true)]
+    public static partial nint SendMessageTimeout(
+        nint hWnd,
+        uint msg,
+        nuint wParam,
+        nint lParam,
+        uint fuFlags,
+        uint uTimeout,
+        out nuint lpdwResult);
 
     [LibraryImport("pdh.dll", EntryPoint = "PdhOpenQueryW", StringMarshalling = StringMarshalling.Utf16)]
     public static partial uint PdhOpenQuery(string? szDataSource, nuint dwUserData, out nint phQuery);

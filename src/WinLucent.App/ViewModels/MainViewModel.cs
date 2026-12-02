@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Windows;
+using System.Windows.Media;
 using System.Windows.Threading;
 using WinLucent.Core.Cleanup;
 using WinLucent.Core.Diagnostics;
@@ -20,10 +21,10 @@ public sealed class CleanupCategoryItemViewModel : ObservableObject
     public string DisplayName => Summary.DisplayName;
     public string Description => Summary.Description;
     public long CandidateFileCount => Summary.CandidateFileCount;
-    public string CandidateSizeText => $"{ByteFormatHelper.FormatBytes(Summary.CandidateTotalBytes)}（永久删除）";
+    public string CandidateSizeText => ByteFormatHelper.FormatBytes(Summary.CandidateTotalBytes);
     public string SkipSummaryText => Summary.SkippedByReason.Count == 0
-        ? "无跳过项"
-        : string.Join("；", Summary.SkippedByReason.Select(kv => $"{FormatSkipReason(kv.Key)}: {kv.Value}"));
+        ? "无"
+        : string.Join(" · ", Summary.SkippedByReason.Select(kv => $"{FormatSkipReason(kv.Key)} {kv.Value}"));
 
     public bool IsSelected
     {
@@ -40,12 +41,12 @@ public sealed class CleanupCategoryItemViewModel : ObservableObject
     public static string FormatSkipReason(CleanupSkipReason reason) => reason switch
     {
         CleanupSkipReason.QuietPeriodNotMet => "未满静默期",
-        CleanupSkipReason.ReparsePointSkipped => "重解析点跳过",
-        CleanupSkipReason.MultipleHardLinks => "多硬链接跳过",
-        CleanupSkipReason.InUseOrLocked => "正被程序占用",
-        CleanupSkipReason.IdentityMismatch => "文件并发变更跳过",
-        CleanupSkipReason.AccessDenied => "权限不足",
-        _ => "其他跳过"
+        CleanupSkipReason.ReparsePointSkipped => "重解析点",
+        CleanupSkipReason.MultipleHardLinks => "多硬链接",
+        CleanupSkipReason.InUseOrLocked => "文件占用",
+        CleanupSkipReason.IdentityMismatch => "并发变更",
+        CleanupSkipReason.AccessDenied => "无权限",
+        _ => "其他"
     };
 }
 
@@ -67,26 +68,43 @@ public sealed class MainViewModel : ObservableObject
     private int _selectedTabIndex;
     private bool _isMinimized;
     private bool _isAppGroupedView = true;
+    private string _processSearchText = string.Empty;
 
-    // 概览指标属性
-    private string _cpuText = "--";
-    private string _memoryText = "--";
-    private string _commitText = "--";
-    private string _pageFaultText = "--";
-    private string _diskSpaceText = "--";
-    private string _diskThroughputText = "--";
-    private string _samplingStatusText = "正在初始化采样...";
+    // 概览仪表盘指标
+    private double _cpuPercentValue;
+    private string _cpuHeadline = "--";
+    private string _cpuSubtext = "等待采样";
+    private PointCollection _cpuSparklinePoints = new();
+
+    private double _memoryUsedPercentValue;
+    private string _memoryHeadline = "--";
+    private string _memorySubtext = "等待采样";
+
+    private string _diskLatencyHeadline = "--";
+    private string _diskLatencySubtext = "等待采样";
+    private string _diskHealthLevel = "Normal";
+    private double _diskUsedPercentValue;
+    private string _diskSpaceSubtext = "--";
+
+    private string _explorerHeadline = "检测中";
+    private string _explorerSubtext = "--";
+    private string _explorerHealthLevel = "Normal";
+
+    private string _samplingModeText = "1s 采样";
+    private string _bufferStatusText = "缓冲 0/120";
 
     // 听诊属性
-    private string _diagnosticsStatusText = "点击「性能听诊」即可零等待回放最近 60 秒采样证据。";
+    private string _diagnosticsStatusText = "点击「立即听诊」分析最近 60 秒 CPU、内存与磁盘 I/O 记录。";
     private string? _historicalSpikeNote;
+    private string? _probeSummaryText;
     private bool _isLiveVerifying;
+    private int _liveVerifyProgress;
 
     // 清理属性
-    private string _cleanupStatusText = "点击「扫描可清理空间」检查当前用户目录内的安全可清理项目。";
+    private string _cleanupStatusText = "点击「扫描」查看可清理空间。";
 
-    // 状态栏提示
-    private string _bannerMessage = "就绪（标准用户权限运行，无 UAC 提权）";
+    // 轻量结果提示条（默认隐藏）
+    private string _bannerMessage = string.Empty;
 
     private IReadOnlyList<AppProcessGroup> _appGroups = Array.Empty<AppProcessGroup>();
     private IReadOnlyList<ProcessSample> _flatProcesses = Array.Empty<ProcessSample>();
@@ -111,7 +129,13 @@ public sealed class MainViewModel : ObservableObject
     public int SelectedTabIndex
     {
         get => _selectedTabIndex;
-        set => SetProperty(ref _selectedTabIndex, value);
+        set
+        {
+            if (SetProperty(ref _selectedTabIndex, value) && value == 0 && _sampler.RingBuffer.Latest is { } latest)
+            {
+                ApplyProcessLists(latest);
+            }
+        }
     }
 
     public bool IsAppGroupedView
@@ -124,24 +148,62 @@ public sealed class MainViewModel : ObservableObject
                 OnPropertyChanged(nameof(IsFlatProcessView));
                 if (_sampler.RingBuffer.Latest is { } latest)
                 {
-                    ApplyFrameToUi(latest);
+                    ApplyProcessLists(latest);
                 }
             }
         }
     }
 
-    public bool IsFlatProcessView => !IsAppGroupedView;
+    public bool IsFlatProcessView
+    {
+        get => !_isAppGroupedView;
+        set
+        {
+            if (value == _isAppGroupedView)
+            {
+                IsAppGroupedView = !value;
+            }
+        }
+    }
 
-    public string CpuText { get => _cpuText; private set => SetProperty(ref _cpuText, value); }
-    public string MemoryText { get => _memoryText; private set => SetProperty(ref _memoryText, value); }
-    public string CommitText { get => _commitText; private set => SetProperty(ref _commitText, value); }
-    public string PageFaultText { get => _pageFaultText; private set => SetProperty(ref _pageFaultText, value); }
-    public string DiskSpaceText { get => _diskSpaceText; private set => SetProperty(ref _diskSpaceText, value); }
-    public string DiskThroughputText { get => _diskThroughputText; private set => SetProperty(ref _diskThroughputText, value); }
-    public string SamplingStatusText { get => _samplingStatusText; private set => SetProperty(ref _samplingStatusText, value); }
+    public string ProcessSearchText
+    {
+        get => _processSearchText;
+        set
+        {
+            if (SetProperty(ref _processSearchText, value) && _sampler.RingBuffer.Latest is { } latest)
+            {
+                ApplyProcessLists(latest);
+            }
+        }
+    }
+
+    public double CpuPercentValue { get => _cpuPercentValue; private set => SetProperty(ref _cpuPercentValue, value); }
+    public string CpuHeadline { get => _cpuHeadline; private set => SetProperty(ref _cpuHeadline, value); }
+    public string CpuSubtext { get => _cpuSubtext; private set => SetProperty(ref _cpuSubtext, value); }
+    public PointCollection CpuSparklinePoints { get => _cpuSparklinePoints; private set => SetProperty(ref _cpuSparklinePoints, value); }
+
+    public double MemoryUsedPercentValue { get => _memoryUsedPercentValue; private set => SetProperty(ref _memoryUsedPercentValue, value); }
+    public string MemoryHeadline { get => _memoryHeadline; private set => SetProperty(ref _memoryHeadline, value); }
+    public string MemorySubtext { get => _memorySubtext; private set => SetProperty(ref _memorySubtext, value); }
+
+    public string DiskLatencyHeadline { get => _diskLatencyHeadline; private set => SetProperty(ref _diskLatencyHeadline, value); }
+    public string DiskLatencySubtext { get => _diskLatencySubtext; private set => SetProperty(ref _diskLatencySubtext, value); }
+    public string DiskHealthLevel { get => _diskHealthLevel; private set => SetProperty(ref _diskHealthLevel, value); }
+    public double DiskUsedPercentValue { get => _diskUsedPercentValue; private set => SetProperty(ref _diskUsedPercentValue, value); }
+    public string DiskSpaceSubtext { get => _diskSpaceSubtext; private set => SetProperty(ref _diskSpaceSubtext, value); }
+
+    public string ExplorerHeadline { get => _explorerHeadline; private set => SetProperty(ref _explorerHeadline, value); }
+    public string ExplorerSubtext { get => _explorerSubtext; private set => SetProperty(ref _explorerSubtext, value); }
+    public string ExplorerHealthLevel { get => _explorerHealthLevel; private set => SetProperty(ref _explorerHealthLevel, value); }
+
+    public string SamplingModeText { get => _samplingModeText; private set => SetProperty(ref _samplingModeText, value); }
+    public string BufferStatusText { get => _bufferStatusText; private set => SetProperty(ref _bufferStatusText, value); }
 
     public string DiagnosticsStatusText { get => _diagnosticsStatusText; private set => SetProperty(ref _diagnosticsStatusText, value); }
     public string? HistoricalSpikeNote { get => _historicalSpikeNote; private set => SetProperty(ref _historicalSpikeNote, value); }
+    public string? ProbeSummaryText { get => _probeSummaryText; private set => SetProperty(ref _probeSummaryText, value); }
+    public int LiveVerifyProgress { get => _liveVerifyProgress; private set => SetProperty(ref _liveVerifyProgress, value); }
     public bool IsLiveVerifying
     {
         get => _isLiveVerifying;
@@ -157,7 +219,8 @@ public sealed class MainViewModel : ObservableObject
     public string CleanupStatusText { get => _cleanupStatusText; private set => SetProperty(ref _cleanupStatusText, value); }
     public string BannerMessage { get => _bannerMessage; private set => SetProperty(ref _bannerMessage, value); }
 
-    public RelayCommand RunInstantReplayCommand { get; }
+    public RelayCommand DismissBannerCommand { get; }
+    public AsyncRelayCommand RunInstantReplayCommand { get; }
     public AsyncRelayCommand RunLiveVerifyCommand { get; }
     public RelayCommand CancelLiveVerifyCommand { get; }
     public RelayCommand NavigateToCleanupCommand { get; }
@@ -192,7 +255,8 @@ public sealed class MainViewModel : ObservableObject
         _confirmPreviewCallback = confirmPreviewCallback;
         _ownerHwndProvider = ownerHwndProvider;
 
-        RunInstantReplayCommand = new RelayCommand(ExecuteInstantReplay);
+        DismissBannerCommand = new RelayCommand(() => BannerMessage = string.Empty);
+        RunInstantReplayCommand = new AsyncRelayCommand(ExecuteInstantReplayAsync);
         RunLiveVerifyCommand = new AsyncRelayCommand(ExecuteLiveVerifyAsync);
         CancelLiveVerifyCommand = new RelayCommand(CancelLiveVerify, () => IsLiveVerifying);
         NavigateToCleanupCommand = new RelayCommand(() => SelectedTabIndex = 2);
@@ -233,7 +297,6 @@ public sealed class MainViewModel : ObservableObject
 
     private void OnTelemetryFrameCaptured(TelemetryFrame frame)
     {
-        // 最小化期间挂起高频 UI 集合绑定刷新，降低内存与 CPU 开销
         if (_isMinimized)
         {
             return;
@@ -245,30 +308,125 @@ public sealed class MainViewModel : ObservableObject
     private void ApplyFrameToUi(TelemetryFrame frame)
     {
         var s = frame.System;
-        CpuText = $"{s.CpuUsagePercent:F1}% ({s.LogicalProcessorCount} 逻辑核)";
-        MemoryText = $"可用 {ByteFormatHelper.FormatBytes(s.AvailablePhysicalBytes)} / 共 {ByteFormatHelper.FormatBytes(s.TotalPhysicalBytes)} ({s.AvailablePhysicalPercent:F1}%)";
-        CommitText = $"{ByteFormatHelper.FormatBytes(s.CommitTotalBytes)} / {ByteFormatHelper.FormatBytes(s.CommitLimitBytes)} ({s.CommitUsagePercent:F1}%)";
-        PageFaultText = $"输入 {s.PagesInputPerSec.Format(v => $"{v:F1}/s")} | 读取 {s.PageReadsPerSec.Format(v => $"{v:F1}/s")}";
-        DiskSpaceText = $"{s.SystemDriveName} 剩余 {ByteFormatHelper.FormatBytes(s.SystemDriveFreeBytes)} / {ByteFormatHelper.FormatBytes(s.SystemDriveTotalBytes)} ({s.SystemDriveFreePercent:F1}%)";
-        DiskThroughputText = $"读 {s.SystemDriveReadBytesPerSec.Format(ByteFormatHelper.FormatBytesPerSec)} | 写 {s.SystemDriveWriteBytesPerSec.Format(ByteFormatHelper.FormatBytesPerSec)}";
-        SamplingStatusText = $"缓冲 {_sampler.RingBuffer.Count}/{_sampler.RingBuffer.Capacity} 帧 | 间隔 {frame.ElapsedMs:F0} ms | 模式 {frame.Mode}";
 
-        if (SelectedTabIndex == 0)
+        // 1. CPU 卡 + 60 秒轻量折线图
+        CpuPercentValue = s.CpuUsagePercent;
+        CpuHeadline = $"{s.CpuUsagePercent:F1}%";
+        CpuSubtext = $"{s.LogicalProcessorCount} 逻辑核";
+        UpdateCpuSparkline();
+
+        // 2. 内存与提交卡
+        MemoryUsedPercentValue = Math.Clamp(100.0 - s.AvailablePhysicalPercent, 0.0, 100.0);
+        MemoryHeadline = $"可用 {ByteFormatHelper.FormatBytes(s.AvailablePhysicalBytes)}";
+        MemorySubtext = $"共 {ByteFormatHelper.FormatBytes(s.TotalPhysicalBytes)} · 提交 {s.CommitUsagePercent:F0}% · 缺页 {s.PagesInputPerSec.Format(v => $"{v:F0}/s")}";
+
+        // 3. 磁盘与 I/O 延迟卡
+        var effLat = s.EffectiveDiskLatencyMs;
+        var effQueue = s.EffectiveDiskQueueLength;
+        DiskLatencyHeadline = effLat.IsAvailable ? $"{effLat.Value:F1} ms" : "不可用";
+        DiskHealthLevel = !effLat.IsAvailable
+            ? "Normal"
+            : effLat.Value >= DiagnosticRuleEvaluator.DiskLatencySevereMs
+                ? "Critical"
+                : effLat.Value >= DiagnosticRuleEvaluator.DiskLatencyWarningMs ? "Warning" : "Normal";
+
+        var queueText = effQueue.IsAvailable ? $"队列 {effQueue.Value:F1}" : "队列 --";
+        DiskLatencySubtext = $"{queueText} · 读 {s.SystemDriveReadBytesPerSec.Format(ByteFormatHelper.FormatBytesPerSec)} · 写 {s.SystemDriveWriteBytesPerSec.Format(ByteFormatHelper.FormatBytesPerSec)}";
+        DiskUsedPercentValue = Math.Clamp(100.0 - s.SystemDriveFreePercent, 0.0, 100.0);
+        DiskSpaceSubtext = $"{s.SystemDriveName} 剩 {ByteFormatHelper.FormatBytes(s.SystemDriveFreeBytes)}";
+
+        // 4. 文件管理器响应状态卡
+        if (s.ExplorerHealth is { IsRunning: true } eh)
         {
-            if (IsAppGroupedView)
+            if (eh.IsAnyWindowHung || eh.MaxResponseLatencyMs >= DiagnosticRuleEvaluator.ExplorerSlowResponseMs)
             {
-                AppGroups = frame.AppGroups.Count <= 60 ? frame.AppGroups : frame.AppGroups.Take(60).ToList();
+                ExplorerHeadline = eh.IsAnyWindowHung ? "无响应" : "响应迟缓";
+                ExplorerHealthLevel = eh.IsAnyWindowHung ? "Critical" : "Warning";
             }
             else
             {
-                FlatProcesses = frame.Processes.Count <= 80 ? frame.Processes : frame.Processes.Take(80).ToList();
+                ExplorerHeadline = "响应正常";
+                ExplorerHealthLevel = "Normal";
             }
+
+            var winText = eh.OpenExplorerWindowCount > 0 ? $"已开 {eh.OpenExplorerWindowCount} 个窗口" : "桌面外壳运行中";
+            ExplorerSubtext = $"{winText} · 响应 {eh.MaxResponseLatencyMs:F0} ms";
+        }
+        else
+        {
+            ExplorerHeadline = "未运行";
+            ExplorerSubtext = "未检测到 explorer.exe 窗口";
+            ExplorerHealthLevel = "Warning";
+        }
+
+        SamplingModeText = frame.Mode == SamplingMode.Minimized5s ? "5s 节能" : "1s 实时";
+        BufferStatusText = $"缓冲 {_sampler.RingBuffer.Count}/{_sampler.RingBuffer.Capacity}";
+
+        if (SelectedTabIndex == 0)
+        {
+            ApplyProcessLists(frame);
         }
     }
 
-    private void ExecuteInstantReplay()
+    private void UpdateCpuSparkline()
     {
-        var report = _diagnostics.RunInstantReplay(_sampler.RingBuffer);
+        var recent = _sampler.RingBuffer.GetRecentWindow(TimeSpan.FromSeconds(60));
+        if (recent.Count < 2)
+        {
+            return;
+        }
+
+        const double width = 180.0;
+        const double height = 34.0;
+        var points = new PointCollection(recent.Count);
+        var step = width / Math.Max(1, recent.Count - 1);
+
+        for (var i = 0; i < recent.Count; i++)
+        {
+            var x = i * step;
+            var y = height - (Math.Clamp(recent[i].System.CpuUsagePercent, 0.0, 100.0) / 100.0 * (height - 4.0)) - 2.0;
+            points.Add(new Point(x, y));
+        }
+
+        points.Freeze();
+        CpuSparklinePoints = points;
+    }
+
+    private void ApplyProcessLists(TelemetryFrame frame)
+    {
+        var query = _processSearchText.Trim();
+        var hasFilter = !string.IsNullOrEmpty(query);
+
+        if (IsAppGroupedView)
+        {
+            IEnumerable<AppProcessGroup> src = frame.AppGroups;
+            if (hasFilter)
+            {
+                src = src.Where(g =>
+                    g.DisplayName.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                    g.Processes.Any(p => p.ProcessName.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                                         p.Pid.ToString().Contains(query, StringComparison.Ordinal)));
+            }
+            AppGroups = src.Take(60).ToList();
+        }
+        else
+        {
+            IEnumerable<ProcessSample> src = frame.Processes;
+            if (hasFilter)
+            {
+                src = src.Where(p =>
+                    p.ProcessName.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                    p.DisplayName.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                    p.Pid.ToString().Contains(query, StringComparison.Ordinal));
+            }
+            FlatProcesses = src.Take(80).ToList();
+        }
+    }
+
+    private async Task ExecuteInstantReplayAsync()
+    {
+        DiagnosticsStatusText = "正在分析最近 60 秒记录并执行文件系统微探针...";
+        var report = await Task.Run(() => _diagnostics.RunInstantReplay(_sampler.RingBuffer));
         ApplyDiagnosticReport(report);
     }
 
@@ -277,12 +435,16 @@ public sealed class MainViewModel : ObservableObject
         _liveVerifyCts?.Cancel();
         _liveVerifyCts = new CancellationTokenSource();
         IsLiveVerifying = true;
+        LiveVerifyProgress = 0;
         DiagnosticsStatusText = "正在实时复核（0 / 10 秒）...";
 
         try
         {
             var progress = new Progress<int>(count =>
-                DiagnosticsStatusText = $"正在实时复核（{count} / 10 秒有效前台采样，可随时取消）...");
+            {
+                LiveVerifyProgress = count;
+                DiagnosticsStatusText = $"正在实时复核（{count} / 10 秒）...";
+            });
 
             var report = await _diagnostics.RunLiveVerificationAsync(
                 _sampler,
@@ -294,7 +456,7 @@ public sealed class MainViewModel : ObservableObject
         }
         catch (OperationCanceledException)
         {
-            DiagnosticsStatusText = "已取消实时复核，保留已有回放结果。";
+            DiagnosticsStatusText = "已取消实时复核。";
         }
         finally
         {
@@ -310,9 +472,13 @@ public sealed class MainViewModel : ObservableObject
     private void ApplyDiagnosticReport(DiagnosticReport report)
     {
         HistoricalSpikeNote = report.HistoricalSpikeNote;
+        ProbeSummaryText = report.FileSystemProbe is { Succeeded: true } p
+            ? $"文件系统实测：4 KiB 同步落盘 {p.SyncWriteLatencyMs:F1} ms · 目录枚举 {p.DirectoryEnumLatencyMs:F1} ms"
+            : null;
+
         DiagnosticsStatusText = report.Phase == DiagnosticPhase.InstantReplay
-            ? $"即时回放完成（连续 1 秒有效样本 {report.Valid1sSampleCount}/10）"
-            : $"实时复核完成（有效样本 {report.Valid1sSampleCount}/10）";
+            ? $"已完成回放（有效 1 秒样本 {report.Valid1sSampleCount}/10）"
+            : $"已完成 10 秒实时复核（有效样本 {report.Valid1sSampleCount}/10）";
 
         DiagnosticFindings.Clear();
         foreach (var f in report.Findings)
@@ -331,11 +497,11 @@ public sealed class MainViewModel : ObservableObject
         var preview = new ActionPreview(
             ActionId: Guid.NewGuid(),
             Kind: ActionKind.GracefulCloseApp,
-            Title: "温和请求关闭应用窗口",
+            Title: "关闭应用窗口",
             Summary: $"向 {evidence.DisplayName} (PID {evidence.Pid}) 发送正常关闭请求",
             IsReversible: false,
-            RiskDisclosure: "若该应用包含尚未保存的文档，系统会允许其弹出保存确认框；WinLucent 绝不会调用强制结束进程（TerminateProcess）。",
-            Items: [new ActionPreviewItem(evidence.Pid.ToString(), $"{evidence.DisplayName} (PID {evidence.Pid})", "发送 WM_CLOSE 窗口关闭消息")],
+            RiskDisclosure: "应用若有未保存内容会弹出保存提示，不会强制终止进程。",
+            Items: [new ActionPreviewItem(evidence.Pid.ToString(), $"{evidence.DisplayName} (PID {evidence.Pid})", "发送窗口关闭请求")],
             CreatedAtUtc: DateTimeOffset.UtcNow);
 
         var confirmed = _confirmPreviewCallback(preview);
@@ -364,14 +530,14 @@ public sealed class MainViewModel : ObservableObject
         {
             if (!_processActionService.OpenFileLocation(evidence.ExecutablePath))
             {
-                BannerMessage = "无法打开目标文件位置（文件可能已移动或无权访问）。";
+                BannerMessage = "无法打开目标文件位置。";
             }
         }
     }
 
     private async Task ExecuteCleanupScanAsync()
     {
-        CleanupStatusText = "正在安全扫描当前用户目录（跳过重解析点与活跃文件）...";
+        CleanupStatusText = "正在扫描...";
         _lastCleanupScan = await _cleanupService.ScanAsync();
 
         CleanupCategories.Clear();
@@ -384,21 +550,21 @@ public sealed class MainViewModel : ObservableObject
             .Where(c => c.DefaultSelected)
             .Aggregate(0UL, (acc, c) => acc + c.CandidateTotalBytes);
 
-        CleanupStatusText = $"扫描完成：默认勾选分类预计可释放 {ByteFormatHelper.FormatBytes(totalBytes)}（均为永久删除，请先预览确认）。";
+        CleanupStatusText = $"扫描完成：默认勾选预计可释放 {ByteFormatHelper.FormatBytes(totalBytes)}。";
     }
 
     private async Task ExecuteCleanupRunAsync()
     {
         if (_lastCleanupScan is null)
         {
-            BannerMessage = "请先点击「扫描可清理空间」。";
+            BannerMessage = "请先扫描可清理空间。";
             return;
         }
 
         var selectedSet = CleanupCategories.Where(c => c.IsSelected).Select(c => c.Kind).ToHashSet();
         if (selectedSet.Count == 0)
         {
-            BannerMessage = "请至少勾选一个清理分类。";
+            BannerMessage = "请至少勾选一个分类。";
             return;
         }
 
@@ -407,8 +573,8 @@ public sealed class MainViewModel : ObservableObject
             .Select(c => new ActionPreviewItem(
                 c.Kind.ToString(),
                 c.DisplayName,
-                $"约 {c.CandidateFileCount} 项，{c.CandidateSizeText}",
-                c.Kind == CleanupCategoryKind.RecycleBin ? "回收站清空后不可恢复" : "过期文件将永久删除，按句柄身份核验"))
+                $"{c.CandidateFileCount} 项 · {c.CandidateSizeText}",
+                c.Kind == CleanupCategoryKind.RecycleBin ? "清空后不可恢复" : "永久删除，被占用文件将跳过"))
             .ToList();
 
         var totalSelectedBytes = CleanupCategories
@@ -418,10 +584,10 @@ public sealed class MainViewModel : ObservableObject
         var preview = new ActionPreview(
             ActionId: Guid.NewGuid(),
             Kind: ActionKind.Cleanup,
-            Title: "确认执行空间清理",
+            Title: "确认空间清理",
             Summary: $"清理 {selectedSet.Count} 个分类（预计 {ByteFormatHelper.FormatBytes(totalSelectedBytes)}）",
             IsReversible: false,
-            RiskDisclosure: "空间清理属于永久删除，不可撤销。执行过程采用句柄级 128 位 FileId 校验与重解析点隔离，正被占用的文件将自动跳过。",
+            RiskDisclosure: "所选项目将被永久删除且无法撤销；正在被程序占用的文件会自动跳过。",
             Items: previewItems,
             CreatedAtUtc: DateTimeOffset.UtcNow);
 
@@ -438,13 +604,13 @@ public sealed class MainViewModel : ObservableObject
                     var skipDesc = report.SkippedByReason.Count == 0
                         ? "无跳过"
                         : string.Join("、", report.SkippedByReason.Select(kv => $"{CleanupCategoryItemViewModel.FormatSkipReason(kv.Key)} {kv.Value}"));
-                    var summary = $"实删 {report.DeletedFileCount} 个文件（{ByteFormatHelper.FormatBytes(report.DeletedLogicalBytes)}），回收 {report.RemovedEmptyDirectoryCount} 个过期空目录，跳过统计：{skipDesc}。";
+                    var summary = $"已删除 {report.DeletedFileCount} 个文件（{ByteFormatHelper.FormatBytes(report.DeletedLogicalBytes)}），回收 {report.RemovedEmptyDirectoryCount} 个空目录（{skipDesc}）。";
                     return new ActionExecutionOutcome(preview.ActionId, ActionStatus.Completed, summary, CanUndo: false);
                 }),
             confirmed);
 
         CleanupStatusText = outcome.Summary;
-        BannerMessage = outcome.UsedEmergencySlot ? $"[满盘紧急槽模式] {outcome.Summary}" : outcome.Summary;
+        BannerMessage = outcome.Summary;
         LoadHistory();
     }
 
@@ -474,7 +640,7 @@ public sealed class MainViewModel : ObservableObject
             Title: $"确认{verb}启动项",
             Summary: $"{verb}「{item.Name}」({item.SourceDisplayName})",
             IsReversible: true,
-            RiskDisclosure: "仅修改 Windows 原生 StartupApproved 注册表状态位，不删除原 Run 值、不移动快捷方式，与任务管理器完全同步且支持撤销。",
+            RiskDisclosure: "通过系统 StartupApproved 状态切换，保留原始快捷方式与注册表项，可在操作历史或任务管理器恢复。",
             Items: [new ActionPreviewItem(item.Id, item.Name, $"{(item.IsEnabled ? "已启用" : "已禁用")} → {(targetEnable ? "已启用" : "已禁用")}", item.TargetStatusText)],
             CreatedAtUtc: DateTimeOffset.UtcNow);
 
@@ -544,7 +710,7 @@ public sealed class MainViewModel : ObservableObject
             !record.Metadata.TryGetValue("entryName", out var entryName) ||
             !record.Metadata.TryGetValue("targetApprovedHex", out var expectedHex))
         {
-            BannerMessage = "该记录缺少撤销所需的状态指纹，无法安全撤销。";
+            BannerMessage = "该记录缺少状态指纹，无法撤销。";
             return;
         }
 
@@ -553,18 +719,18 @@ public sealed class MainViewModel : ObservableObject
         var expectedCurrentBytes = StartupApprovedCodec.DecodeSnapshot(expectedHex);
         if (expectedCurrentBytes is null)
         {
-            BannerMessage = "目标状态指纹为空，无法安全撤销。";
+            BannerMessage = "目标状态指纹为空，无法撤销。";
             return;
         }
 
         var preview = new ActionPreview(
             ActionId: Guid.NewGuid(),
             Kind: ActionKind.StartupUndo,
-            Title: "确认撤销启动项修改",
-            Summary: $"撤销对「{entryName}」的启动项状态变更",
+            Title: "撤销启动项修改",
+            Summary: $"将「{entryName}」恢复至修改前状态",
             IsReversible: false,
-            RiskDisclosure: "撤销前将核对当前注册表 12 字节状态指纹；若您已在任务管理器更改过状态或软件已卸载，系统会自动中止保护。",
-            Items: [new ActionPreviewItem(entryName, entryName, "恢复至修改前的原生 StartupApproved 状态")],
+            RiskDisclosure: "执行前会核对当前注册表状态，如已在外部改动则自动中止。",
+            Items: [new ActionPreviewItem(entryName, entryName, "恢复原 StartupApproved 状态")],
             CreatedAtUtc: DateTimeOffset.UtcNow);
 
         var confirmed = _confirmPreviewCallback(preview);

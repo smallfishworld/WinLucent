@@ -26,6 +26,23 @@ public enum ProcessCategory
     SystemOrProtected
 }
 
+public sealed record ExplorerHealthSnapshot(
+    bool IsRunning,
+    int OpenExplorerWindowCount,
+    bool IsAnyWindowHung,
+    double MaxResponseLatencyMs);
+
+public sealed record FileSystemProbeResult(
+    bool Succeeded,
+    double SyncWriteLatencyMs,
+    double DirectoryEnumLatencyMs,
+    string? ErrorMessage = null);
+
+public interface IFileSystemProbe
+{
+    FileSystemProbeResult RunOnce();
+}
+
 public sealed record SystemMetricsSnapshot(
     double CpuUsagePercent,
     int LogicalProcessorCount,
@@ -39,7 +56,13 @@ public sealed record SystemMetricsSnapshot(
     ulong SystemDriveFreeBytes,
     ulong SystemDriveTotalBytes,
     MetricValue<double> SystemDriveReadBytesPerSec,
-    MetricValue<double> SystemDriveWriteBytesPerSec)
+    MetricValue<double> SystemDriveWriteBytesPerSec,
+    MetricValue<double> SystemDriveAvgLatencyMs = default,
+    MetricValue<double> SystemDriveQueueLength = default,
+    MetricValue<double> SystemDriveActivePercent = default,
+    MetricValue<double> TotalDiskAvgLatencyMs = default,
+    MetricValue<double> TotalDiskQueueLength = default,
+    ExplorerHealthSnapshot? ExplorerHealth = null)
 {
     public double AvailablePhysicalPercent =>
         TotalPhysicalBytes == 0 ? 0 : (double)AvailablePhysicalBytes / TotalPhysicalBytes * 100.0;
@@ -49,6 +72,37 @@ public sealed record SystemMetricsSnapshot(
 
     public double SystemDriveFreePercent =>
         SystemDriveTotalBytes == 0 ? 0 : (double)SystemDriveFreeBytes / SystemDriveTotalBytes * 100.0;
+
+    /// <summary>
+    /// 取系统盘与全盘中较高的 I/O 延迟（捕获 D 盘 / 移动硬盘拖慢文件管理器的场景）。
+    /// </summary>
+    public MetricValue<double> EffectiveDiskLatencyMs
+    {
+        get
+        {
+            if (SystemDriveAvgLatencyMs.IsAvailable && TotalDiskAvgLatencyMs.IsAvailable)
+            {
+                return MetricValue<double>.Available(Math.Max(SystemDriveAvgLatencyMs.Value, TotalDiskAvgLatencyMs.Value));
+            }
+            if (SystemDriveAvgLatencyMs.IsAvailable) return SystemDriveAvgLatencyMs;
+            if (TotalDiskAvgLatencyMs.IsAvailable) return TotalDiskAvgLatencyMs;
+            return MetricValue<double>.Unavailable("磁盘延迟计数器不可用");
+        }
+    }
+
+    public MetricValue<double> EffectiveDiskQueueLength
+    {
+        get
+        {
+            if (SystemDriveQueueLength.IsAvailable && TotalDiskQueueLength.IsAvailable)
+            {
+                return MetricValue<double>.Available(Math.Max(SystemDriveQueueLength.Value, TotalDiskQueueLength.Value));
+            }
+            if (SystemDriveQueueLength.IsAvailable) return SystemDriveQueueLength;
+            if (TotalDiskQueueLength.IsAvailable) return TotalDiskQueueLength;
+            return MetricValue<double>.Unavailable("磁盘队列计数器不可用");
+        }
+    }
 }
 
 public sealed record ProcessSample(
@@ -66,7 +120,8 @@ public sealed record ProcessSample(
     ulong PrivateWorkingSetBytes,
     double DiskReadBytesPerSec,
     double DiskWriteBytesPerSec,
-    nint MainWindowHandle);
+    nint MainWindowHandle,
+    double IoOpsPerSec = 0);
 
 public sealed record AppProcessGroup(
     string GroupKey,
@@ -77,7 +132,8 @@ public sealed record AppProcessGroup(
     ulong TotalPrivateWorkingSetBytes,
     double TotalDiskReadBytesPerSec,
     double TotalDiskWriteBytesPerSec,
-    IReadOnlyList<ProcessSample> Processes);
+    IReadOnlyList<ProcessSample> Processes,
+    double TotalIoOpsPerSec = 0);
 
 public sealed record TelemetryFrame(
     long SequenceId,

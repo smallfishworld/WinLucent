@@ -47,8 +47,9 @@ public sealed unsafe class WindowsTelemetryProvider : ITelemetryProvider
         var pdh = _pdhReader.ReadNext();
 
         var foregroundPid = CaptureForegroundPid();
-        var visibleMainWindows = CaptureVisibleMainWindows();
-        var processes = CaptureProcessSamples(elapsedMs, foregroundPid, visibleMainWindows);
+        var windowScan = CaptureVisibleMainWindowsAndExplorer();
+        var explorerHealth = ProbeExplorerResponsiveness(windowScan);
+        var processes = CaptureProcessSamples(elapsedMs, foregroundPid, windowScan.PidToWindow);
         var groups = ProcessAggregator.GroupByApplication(processes);
 
         var systemSnapshot = new SystemMetricsSnapshot(
@@ -64,7 +65,13 @@ public sealed unsafe class WindowsTelemetryProvider : ITelemetryProvider
             SystemDriveFreeBytes: driveFree,
             SystemDriveTotalBytes: driveTotal,
             SystemDriveReadBytesPerSec: pdh.SystemDriveReadBytesPerSec,
-            SystemDriveWriteBytesPerSec: pdh.SystemDriveWriteBytesPerSec);
+            SystemDriveWriteBytesPerSec: pdh.SystemDriveWriteBytesPerSec,
+            SystemDriveAvgLatencyMs: pdh.SystemDriveAvgLatencyMs,
+            SystemDriveQueueLength: pdh.SystemDriveQueueLength,
+            SystemDriveActivePercent: pdh.SystemDriveActivePercent,
+            TotalDiskAvgLatencyMs: pdh.TotalDiskAvgLatencyMs,
+            TotalDiskQueueLength: pdh.TotalDiskQueueLength,
+            ExplorerHealth: explorerHealth);
 
         return new TelemetryFrame(
             SequenceId: sequenceId,
@@ -157,10 +164,17 @@ public sealed unsafe class WindowsTelemetryProvider : ITelemetryProvider
         return (int)pid;
     }
 
-    private static Dictionary<int, nint> CaptureVisibleMainWindows()
+    private sealed class WindowScanState
     {
-        var map = new Dictionary<int, nint>();
-        var handle = GCHandle.Alloc(map);
+        public Dictionary<int, nint> PidToWindow { get; } = [];
+        public List<nint> ExplorerCabinetWindows { get; } = [];
+        public nint ShellDesktopWindow { get; set; }
+    }
+
+    private static WindowScanState CaptureVisibleMainWindowsAndExplorer()
+    {
+        var state = new WindowScanState();
+        var handle = GCHandle.Alloc(state);
         try
         {
             NativeTelemetryMethods.EnumWindows(&EnumWindowCallback, GCHandle.ToIntPtr(handle));
@@ -169,21 +183,97 @@ public sealed unsafe class WindowsTelemetryProvider : ITelemetryProvider
         {
             handle.Free();
         }
-        return map;
+        return state;
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
     private static int EnumWindowCallback(nint hwnd, nint lParam)
     {
+        if (GCHandle.FromIntPtr(lParam).Target is not WindowScanState state)
+        {
+            return 1;
+        }
+
         if (NativeTelemetryMethods.IsWindowVisible(hwnd))
         {
             NativeTelemetryMethods.GetWindowThreadProcessId(hwnd, out var pid);
-            if (pid != 0 && GCHandle.FromIntPtr(lParam).Target is Dictionary<int, nint> map)
+            if (pid != 0)
             {
-                map.TryAdd((int)pid, hwnd);
+                state.PidToWindow.TryAdd((int)pid, hwnd);
+            }
+
+            Span<char> classBuf = stackalloc char[32];
+            fixed (char* pClass = classBuf)
+            {
+                var len = NativeTelemetryMethods.GetClassName(hwnd, (ushort*)pClass, classBuf.Length);
+                if (len > 0)
+                {
+                    var className = classBuf[..len];
+                    if (className.SequenceEqual("CabinetWClass"))
+                    {
+                        state.ExplorerCabinetWindows.Add(hwnd);
+                    }
+                    else if (state.ShellDesktopWindow == 0 && className.SequenceEqual("Progman"))
+                    {
+                        state.ShellDesktopWindow = hwnd;
+                    }
+                }
             }
         }
         return 1;
+    }
+
+    private static ExplorerHealthSnapshot ProbeExplorerResponsiveness(WindowScanState scan)
+    {
+        var targets = scan.ExplorerCabinetWindows;
+        var openCount = targets.Count;
+        var hasShell = openCount > 0 || scan.ShellDesktopWindow != 0;
+        if (!hasShell)
+        {
+            return new ExplorerHealthSnapshot(false, 0, false, 0);
+        }
+
+        var isAnyHung = false;
+        double maxLatencyMs = 0;
+
+        // 优先探测已打开的文件管理器窗口（最多 4 个以严控单帧耗时）；若未打开则探测桌面外壳 Progman
+        var probeCount = Math.Min(openCount, 4);
+        for (var i = 0; i < probeCount; i++)
+        {
+            var (hung, latency) = ProbeSingleWindow(targets[i]);
+            if (hung) isAnyHung = true;
+            if (latency > maxLatencyMs) maxLatencyMs = latency;
+        }
+
+        if (probeCount == 0 && scan.ShellDesktopWindow != 0)
+        {
+            var (hung, latency) = ProbeSingleWindow(scan.ShellDesktopWindow);
+            isAnyHung = hung;
+            maxLatencyMs = latency;
+        }
+
+        return new ExplorerHealthSnapshot(true, openCount, isAnyHung, maxLatencyMs);
+    }
+
+    private static (bool IsHung, double LatencyMs) ProbeSingleWindow(nint hwnd)
+    {
+        if (NativeTelemetryMethods.IsHungAppWindow(hwnd))
+        {
+            return (true, 250.0);
+        }
+
+        var sw = Stopwatch.StartNew();
+        var res = NativeTelemetryMethods.SendMessageTimeout(
+            hwnd,
+            NativeTelemetryMethods.WmNull,
+            0,
+            0,
+            NativeTelemetryMethods.SmtoAbortIfHung,
+            250,
+            out _);
+        sw.Stop();
+
+        return (res == 0, sw.Elapsed.TotalMilliseconds);
     }
 
     private IReadOnlyList<ProcessSample> CaptureProcessSamples(
@@ -224,10 +314,12 @@ public sealed unsafe class WindowsTelemetryProvider : ITelemetryProvider
                     var totalProcTime = info->KernelTime + info->UserTime;
                     var readBytes = info->ReadTransferCount;
                     var writeBytes = info->WriteTransferCount;
+                    var totalIoOps = info->ReadOperationCount + info->WriteOperationCount + info->OtherOperationCount;
 
                     double cpuPercent = 0;
                     double diskReadRate = 0;
                     double diskWriteRate = 0;
+                    double ioOpsPerSec = 0;
 
                     if (_prevProcessCounters.TryGetValue(key, out var prev) && elapsedSec > 0.05)
                     {
@@ -239,6 +331,7 @@ public sealed unsafe class WindowsTelemetryProvider : ITelemetryProvider
 
                         var deltaRead = readBytes - prev.ReadTransferCount;
                         var deltaWrite = writeBytes - prev.WriteTransferCount;
+                        var deltaOps = totalIoOps - prev.TotalIoOperationCount;
                         if (deltaRead > 0)
                         {
                             diskReadRate = deltaRead / elapsedSec;
@@ -247,9 +340,13 @@ public sealed unsafe class WindowsTelemetryProvider : ITelemetryProvider
                         {
                             diskWriteRate = deltaWrite / elapsedSec;
                         }
+                        if (deltaOps > 0)
+                        {
+                            ioOpsPerSec = deltaOps / elapsedSec;
+                        }
                     }
 
-                    _prevProcessCounters[key] = new PrevProcessCounters(totalProcTime, readBytes, writeBytes);
+                    _prevProcessCounters[key] = new PrevProcessCounters(totalProcTime, readBytes, writeBytes, totalIoOps);
 
                     var meta = GetOrResolveMetadata(key, pid, sessionId, imageName);
                     var isForeground = pid == foregroundPid && pid != 0;
@@ -276,7 +373,8 @@ public sealed unsafe class WindowsTelemetryProvider : ITelemetryProvider
                         PrivateWorkingSetBytes: (ulong)Math.Max(0L, info->WorkingSetPrivateSize),
                         DiskReadBytesPerSec: diskReadRate,
                         DiskWriteBytesPerSec: diskWriteRate,
-                        MainWindowHandle: mainHwnd));
+                        MainWindowHandle: mainHwnd,
+                        IoOpsPerSec: ioOpsPerSec));
                 }
 
                 if (info->NextEntryOffset == 0)
@@ -440,6 +538,10 @@ public sealed unsafe class WindowsTelemetryProvider : ITelemetryProvider
         _pdhReader.Dispose();
     }
 
-    private readonly record struct PrevProcessCounters(long TotalCpuTime, long ReadTransferCount, long WriteTransferCount);
+    private readonly record struct PrevProcessCounters(
+        long TotalCpuTime,
+        long ReadTransferCount,
+        long WriteTransferCount,
+        long TotalIoOperationCount);
     private readonly record struct CachedProcessMetadata(string? ExecutablePath, string DisplayName, bool IsProtected);
 }

@@ -1,356 +1,653 @@
 <Window x:Class="WinLucent.App.Views.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="WinLucent — 讲证据的 Windows 性能听诊与维护工具"
-        Width="1120"
-        Height="740"
-        MinWidth="920"
-        MinHeight="600"
+        Title="WinLucent"
+        Width="1180"
+        Height="760"
+        MinWidth="960"
+        MinHeight="640"
         WindowStartupLocation="CenterScreen">
-    <Grid Margin="14">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="*" />
-            <RowDefinition Height="Auto" />
-        </Grid.RowDefinitions>
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="196" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
 
-        <TabControl Grid.Row="0" SelectedIndex="{Binding SelectedTabIndex}">
-            <!-- 1. 概览与进程 -->
-            <TabItem Header="概览与进程">
-                <Grid Margin="12">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="*" />
-                    </Grid.RowDefinitions>
+        <!-- 左侧导航栏（Win10/Win11 通用 Fluent NavigationView 风格） -->
+        <Border Grid.Column="0"
+                Background="{StaticResource SidebarSurfaceBrush}"
+                BorderBrush="{StaticResource SubtleBorderBrush}"
+                BorderThickness="0,0,1,0">
+            <DockPanel LastChildFill="True">
+                <!-- 顶部极简应用名，无任何标语 -->
+                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="18,18,16,16" VerticalAlignment="Center">
+                    <Border Width="24" Height="24" CornerRadius="6" Background="{StaticResource AccentBrush}" Margin="0,0,10,0">
+                        <TextBlock Text="&#xE9D9;"
+                                   FontFamily="Segoe MDL2 Assets"
+                                   FontSize="13"
+                                   Foreground="White"
+                                   HorizontalAlignment="Center"
+                                   VerticalAlignment="Center" />
+                    </Border>
+                    <TextBlock Text="WinLucent" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" />
+                </StackPanel>
 
-                    <UniformGrid Grid.Row="0" Columns="3" Margin="0,0,0,12">
-                        <Border Margin="0,0,8,8" Padding="12" CornerRadius="6" BorderThickness="1" BorderBrush="#40808080">
-                            <StackPanel>
-                                <TextBlock Text="系统 CPU（全机归一化）" FontSize="12" Opacity="0.75" />
-                                <TextBlock Text="{Binding CpuText}" FontSize="16" FontWeight="SemiBold" Margin="0,4,0,0" />
-                            </StackPanel>
-                        </Border>
-                        <Border Margin="0,0,8,8" Padding="12" CornerRadius="6" BorderThickness="1" BorderBrush="#40808080">
-                            <StackPanel>
-                                <TextBlock Text="物理内存" FontSize="12" Opacity="0.75" />
-                                <TextBlock Text="{Binding MemoryText}" FontSize="14" FontWeight="SemiBold" Margin="0,4,0,0" TextWrapping="Wrap" />
-                            </StackPanel>
-                        </Border>
-                        <Border Margin="0,0,0,8" Padding="12" CornerRadius="6" BorderThickness="1" BorderBrush="#40808080">
-                            <StackPanel>
-                                <TextBlock Text="提交内存 (Commit Charge / Limit)" FontSize="12" Opacity="0.75" />
-                                <TextBlock Text="{Binding CommitText}" FontSize="14" FontWeight="SemiBold" Margin="0,4,0,0" TextWrapping="Wrap" />
-                            </StackPanel>
-                        </Border>
-                        <Border Margin="0,0,8,0" Padding="12" CornerRadius="6" BorderThickness="1" BorderBrush="#40808080">
-                            <StackPanel>
-                                <TextBlock Text="硬缺页速率" FontSize="12" Opacity="0.75" />
-                                <TextBlock Text="{Binding PageFaultText}" FontSize="14" FontWeight="SemiBold" Margin="0,4,0,0" />
-                            </StackPanel>
-                        </Border>
-                        <Border Margin="0,0,8,0" Padding="12" CornerRadius="6" BorderThickness="1" BorderBrush="#40808080">
-                            <StackPanel>
-                                <TextBlock Text="系统卷容量" FontSize="12" Opacity="0.75" />
-                                <TextBlock Text="{Binding DiskSpaceText}" FontSize="14" FontWeight="SemiBold" Margin="0,4,0,0" TextWrapping="Wrap" />
-                            </StackPanel>
-                        </Border>
-                        <Border Margin="0" Padding="12" CornerRadius="6" BorderThickness="1" BorderBrush="#40808080">
-                            <StackPanel>
-                                <TextBlock Text="系统卷实时吞吐" FontSize="12" Opacity="0.75" />
-                                <TextBlock Text="{Binding DiskThroughputText}" FontSize="14" FontWeight="SemiBold" Margin="0,4,0,0" />
-                            </StackPanel>
-                        </Border>
-                    </UniformGrid>
-
-                    <DockPanel Grid.Row="1" Margin="0,0,0,8">
-                        <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
-                            <RadioButton Content="按应用聚合（默认）" IsChecked="{Binding IsAppGroupedView}" Margin="0,0,14,0" VerticalAlignment="Center" />
-                            <RadioButton Content="平面进程列表" IsChecked="{Binding IsFlatProcessView, Mode=OneWay}" VerticalAlignment="Center" />
+                <!-- 底部轻量采样状态 -->
+                <Border DockPanel.Dock="Bottom"
+                        Margin="12,0,12,14"
+                        Padding="10,8"
+                        CornerRadius="6"
+                        Background="{StaticResource CardSurfaceBrush}"
+                        BorderBrush="{StaticResource SubtleBorderBrush}"
+                        BorderThickness="1">
+                    <StackPanel>
+                        <StackPanel Orientation="Horizontal">
+                            <Ellipse Width="7" Height="7" Fill="#10B981" Margin="0,0,7,0" VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding SamplingModeText}" FontSize="12" FontWeight="SemiBold" />
                         </StackPanel>
-                        <TextBlock Text="{Binding SamplingStatusText}" DockPanel.Dock="Right" HorizontalAlignment="Right" Opacity="0.7" VerticalAlignment="Center" />
-                    </DockPanel>
-
-                    <!-- 按应用聚合视图（支持展开查看各子进程 PID 与明细） -->
-                    <DataGrid Grid.Row="2"
-                              Visibility="{Binding IsAppGroupedView, Converter={StaticResource BoolToVis}}"
-                              ItemsSource="{Binding AppGroups}"
-                              AutoGenerateColumns="False"
-                              IsReadOnly="True"
-                              CanUserAddRows="False"
-                              EnableRowVirtualization="True"
-                              VirtualizingPanel.IsVirtualizing="True"
-                              VirtualizingPanel.VirtualizationMode="Recycling"
-                              RowDetailsVisibilityMode="VisibleWhenSelected">
-                        <DataGrid.Columns>
-                            <DataGridTextColumn Header="应用名称" Binding="{Binding DisplayName}" Width="2*" />
-                            <DataGridTextColumn Header="进程数" Binding="{Binding ProcessCount}" Width="70" />
-                            <DataGridTextColumn Header="类别" Binding="{Binding Category, Converter={StaticResource ProcCategoryConv}}" Width="110" />
-                            <DataGridTextColumn Header="总 CPU (%)" Binding="{Binding TotalCpuPercent, StringFormat={}{0:F1}%}" Width="100" />
-                            <DataGridTextColumn Header="总私有工作集" Binding="{Binding TotalPrivateWorkingSetBytes, Converter={StaticResource BytesToHuman}}" Width="130" />
-                            <DataGridTextColumn Header="磁盘读" Binding="{Binding TotalDiskReadBytesPerSec, Converter={StaticResource BytesToHuman}}" Width="110" />
-                            <DataGridTextColumn Header="磁盘写" Binding="{Binding TotalDiskWriteBytesPerSec, Converter={StaticResource BytesToHuman}}" Width="110" />
-                        </DataGrid.Columns>
-                        <DataGrid.RowDetailsTemplate>
-                            <DataTemplate>
-                                <Border Margin="24,4,8,8" Padding="8" BorderThickness="1" BorderBrush="#30808080" CornerRadius="4">
-                                    <ItemsControl ItemsSource="{Binding Processes}">
-                                        <ItemsControl.ItemTemplate>
-                                            <DataTemplate>
-                                                <Grid Margin="0,2">
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="90" />
-                                                        <ColumnDefinition Width="2*" />
-                                                        <ColumnDefinition Width="90" />
-                                                        <ColumnDefinition Width="120" />
-                                                        <ColumnDefinition Width="110" />
-                                                        <ColumnDefinition Width="110" />
-                                                    </Grid.ColumnDefinitions>
-                                                    <TextBlock Grid.Column="0" Text="{Binding Pid, StringFormat=PID {0}}" />
-                                                    <TextBlock Grid.Column="1" Text="{Binding ProcessName}" />
-                                                    <TextBlock Grid.Column="2" Text="{Binding CpuPercent, StringFormat={}{0:F1}%}" />
-                                                    <TextBlock Grid.Column="3" Text="{Binding PrivateWorkingSetBytes, Converter={StaticResource BytesToHuman}}" />
-                                                    <TextBlock Grid.Column="4" Text="{Binding DiskReadBytesPerSec, Converter={StaticResource BytesToHuman}}" />
-                                                    <TextBlock Grid.Column="5" Text="{Binding DiskWriteBytesPerSec, Converter={StaticResource BytesToHuman}}" />
-                                                </Grid>
-                                            </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
-                                </Border>
-                            </DataTemplate>
-                        </DataGrid.RowDetailsTemplate>
-                    </DataGrid>
-
-                    <!-- 平面进程视图 -->
-                    <DataGrid Grid.Row="2"
-                              Visibility="{Binding IsFlatProcessView, Converter={StaticResource BoolToVis}}"
-                              ItemsSource="{Binding FlatProcesses}"
-                              AutoGenerateColumns="False"
-                              IsReadOnly="True"
-                              CanUserAddRows="False"
-                              EnableRowVirtualization="True"
-                              VirtualizingPanel.IsVirtualizing="True"
-                              VirtualizingPanel.VirtualizationMode="Recycling">
-                        <DataGrid.Columns>
-                            <DataGridTextColumn Header="PID" Binding="{Binding Pid}" Width="75" />
-                            <DataGridTextColumn Header="进程名" Binding="{Binding ProcessName}" Width="1.5*" />
-                            <DataGridTextColumn Header="应用描述" Binding="{Binding DisplayName}" Width="1.8*" />
-                            <DataGridTextColumn Header="类别" Binding="{Binding Category, Converter={StaticResource ProcCategoryConv}}" Width="110" />
-                            <DataGridTextColumn Header="CPU (%)" Binding="{Binding CpuPercent, StringFormat={}{0:F1}%}" Width="90" />
-                            <DataGridTextColumn Header="私有工作集" Binding="{Binding PrivateWorkingSetBytes, Converter={StaticResource BytesToHuman}}" Width="120" />
-                            <DataGridTextColumn Header="磁盘读" Binding="{Binding DiskReadBytesPerSec, Converter={StaticResource BytesToHuman}}" Width="105" />
-                            <DataGridTextColumn Header="磁盘写" Binding="{Binding DiskWriteBytesPerSec, Converter={StaticResource BytesToHuman}}" Width="105" />
-                        </DataGrid.Columns>
-                    </DataGrid>
-                </Grid>
-            </TabItem>
-
-            <!-- 2. 性能听诊 -->
-            <TabItem Header="性能听诊">
-                <Grid Margin="12">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="*" />
-                    </Grid.RowDefinitions>
-
-                    <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,10">
-                        <Button Content="性能听诊（60 秒即时回放）" Command="{Binding RunInstantReplayCommand}" Padding="14,6" Margin="0,0,10,0" />
-                        <Button Content="实时复核 10 秒" Command="{Binding RunLiveVerifyCommand}" Padding="14,6" Margin="0,0,10,0" />
-                        <Button Content="取消复核" Command="{Binding CancelLiveVerifyCommand}" Padding="12,6" Margin="0,0,16,0" />
-                        <TextBlock Text="{Binding DiagnosticsStatusText}" VerticalAlignment="Center" Opacity="0.85" />
+                        <TextBlock Text="{Binding BufferStatusText}" FontSize="11" Opacity="0.65" Margin="14,2,0,0" />
                     </StackPanel>
+                </Border>
 
-                    <Border Grid.Row="1"
-                            Visibility="{Binding HistoricalSpikeNote, Converter={StaticResource NonEmptyToVis}}"
-                            Margin="0,0,0,10"
-                            Padding="12"
-                            CornerRadius="6"
-                            BorderThickness="1"
-                            BorderBrush="#2563EB"
-                            Background="#162563EB">
-                        <TextBlock Text="{Binding HistoricalSpikeNote}" TextWrapping="Wrap" />
+                <!-- 导航项 -->
+                <StackPanel Margin="0,4,0,0">
+                    <RadioButton GroupName="MainNav"
+                                 Style="{StaticResource SidebarNavItemStyle}"
+                                 Tag="&#xE9D9;"
+                                 Content="概览与进程"
+                                 IsChecked="{Binding SelectedTabIndex, Converter={StaticResource TabEquals}, ConverterParameter=0}" />
+                    <RadioButton GroupName="MainNav"
+                                 Style="{StaticResource SidebarNavItemStyle}"
+                                 Tag="&#xE95E;"
+                                 Content="性能听诊"
+                                 IsChecked="{Binding SelectedTabIndex, Converter={StaticResource TabEquals}, ConverterParameter=1}" />
+                    <RadioButton GroupName="MainNav"
+                                 Style="{StaticResource SidebarNavItemStyle}"
+                                 Tag="&#xE74D;"
+                                 Content="空间清理"
+                                 IsChecked="{Binding SelectedTabIndex, Converter={StaticResource TabEquals}, ConverterParameter=2}" />
+                    <RadioButton GroupName="MainNav"
+                                 Style="{StaticResource SidebarNavItemStyle}"
+                                 Tag="&#xE7E8;"
+                                 Content="启动项管理"
+                                 IsChecked="{Binding SelectedTabIndex, Converter={StaticResource TabEquals}, ConverterParameter=3}" />
+                    <RadioButton GroupName="MainNav"
+                                 Style="{StaticResource SidebarNavItemStyle}"
+                                 Tag="&#xE81C;"
+                                 Content="操作历史"
+                                 IsChecked="{Binding SelectedTabIndex, Converter={StaticResource TabEquals}, ConverterParameter=4}" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- 右侧内容画布 -->
+        <Grid Grid.Column="1" Margin="24,18,24,18">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <!-- 轻量操作结果通知条（平时隐藏） -->
+            <Border Grid.Row="0"
+                    Visibility="{Binding BannerMessage, Converter={StaticResource NonEmptyToVis}}"
+                    Margin="0,0,0,14"
+                    Padding="12,9"
+                    CornerRadius="6"
+                    Background="#180078D4"
+                    BorderBrush="#500078D4"
+                    BorderThickness="1">
+                <DockPanel>
+                    <Button DockPanel.Dock="Right"
+                            Content="&#xE711;"
+                            FontFamily="Segoe MDL2 Assets"
+                            FontSize="11"
+                            Padding="6,2"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            Cursor="Hand"
+                            Command="{Binding DismissBannerCommand}" />
+                    <TextBlock Text="{Binding BannerMessage}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                </DockPanel>
+            </Border>
+
+            <!-- ==================== 1. 概览与进程 ==================== -->
+            <Grid Grid.Row="1" Visibility="{Binding SelectedTabIndex, Converter={StaticResource TabToVis}, ConverterParameter=0}">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <TextBlock Grid.Row="0" Text="概览与进程" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,14" />
+
+                <!-- 4 张核心仪表盘卡片（CPU+曲线 / 内存+提交 / 磁盘+I/O延迟 / 文件管理器状态） -->
+                <Grid Grid.Row="1" Margin="0,0,0,16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="12" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="12" />
+                        <ColumnDefinition Width="1.25*" />
+                        <ColumnDefinition Width="12" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- CPU 卡 -->
+                    <Border Grid.Column="0" Style="{StaticResource CardBorderStyle}">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="36" />
+                            </Grid.RowDefinitions>
+                            <DockPanel Grid.Row="0">
+                                <TextBlock Text="CPU" FontSize="12" Opacity="0.7" />
+                                <TextBlock Text="{Binding CpuSubtext}" DockPanel.Dock="Right" HorizontalAlignment="Right" FontSize="11.5" Opacity="0.65" />
+                            </DockPanel>
+                            <TextBlock Grid.Row="1" Text="{Binding CpuHeadline}" FontSize="24" FontWeight="SemiBold" Margin="0,4,0,4" />
+                            <Viewbox Grid.Row="2" Stretch="Fill" Margin="0,2,0,0">
+                                <Canvas Width="180" Height="34">
+                                    <Polyline Points="{Binding CpuSparklinePoints}"
+                                              Stroke="{StaticResource AccentBrush}"
+                                              StrokeThickness="1.8"
+                                              StrokeLineJoin="Round" />
+                                </Canvas>
+                            </Viewbox>
+                        </Grid>
                     </Border>
 
-                    <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
-                        <ItemsControl ItemsSource="{Binding DiagnosticFindings}">
-                            <ItemsControl.ItemTemplate>
+                    <!-- 内存与提交卡 -->
+                    <Border Grid.Column="2" Style="{StaticResource CardBorderStyle}">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+                            <TextBlock Grid.Row="0" Text="内存" FontSize="12" Opacity="0.7" />
+                            <TextBlock Grid.Row="1" Text="{Binding MemoryHeadline}" FontSize="20" FontWeight="SemiBold" Margin="0,6,0,8" />
+                            <ProgressBar Grid.Row="2"
+                                         Value="{Binding MemoryUsedPercentValue, Mode=OneWay}"
+                                         Maximum="100"
+                                         Height="5"
+                                         Foreground="{StaticResource AccentBrush}"
+                                         Margin="0,0,0,8" />
+                            <TextBlock Grid.Row="3" Text="{Binding MemorySubtext}" FontSize="11.5" Opacity="0.72" TextWrapping="Wrap" />
+                        </Grid>
+                    </Border>
+
+                    <!-- 磁盘与 I/O 延迟卡 -->
+                    <Border Grid.Column="4" Style="{StaticResource CardBorderStyle}">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+                            <DockPanel Grid.Row="0">
+                                <TextBlock Text="{Binding DiskSpaceSubtext}" DockPanel.Dock="Right" HorizontalAlignment="Right" FontSize="11" Opacity="0.65" Margin="8,0,0,0" VerticalAlignment="Center" />
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Ellipse Width="8" Height="8"
+                                             Fill="{Binding DiskHealthLevel, Converter={StaticResource HealthBrush}}"
+                                             Margin="0,0,6,0"
+                                             VerticalAlignment="Center" />
+                                    <TextBlock Text="磁盘 I/O" FontSize="12" Opacity="0.7" />
+                                </StackPanel>
+                            </DockPanel>
+                            <TextBlock Grid.Row="1" Text="{Binding DiskLatencyHeadline}" FontSize="20" FontWeight="SemiBold" Margin="0,6,0,8" />
+                            <ProgressBar Grid.Row="2"
+                                         Value="{Binding DiskUsedPercentValue, Mode=OneWay}"
+                                         Maximum="100"
+                                         Height="5"
+                                         Foreground="{Binding DiskHealthLevel, Converter={StaticResource HealthBrush}}"
+                                         Margin="0,0,0,8" />
+                            <TextBlock Grid.Row="3" Text="{Binding DiskLatencySubtext}" FontSize="11.5" Opacity="0.72" TextTrimming="CharacterEllipsis" />
+                        </Grid>
+                    </Border>
+
+                    <!-- 文件管理器状态卡 -->
+                    <Border Grid.Column="6" Style="{StaticResource CardBorderStyle}">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <StackPanel Grid.Row="0" Orientation="Horizontal">
+                                <Ellipse Width="8" Height="8"
+                                         Fill="{Binding ExplorerHealthLevel, Converter={StaticResource HealthBrush}}"
+                                         Margin="0,0,6,0"
+                                         VerticalAlignment="Center" />
+                                <TextBlock Text="文件管理器" FontSize="12" Opacity="0.7" />
+                            </StackPanel>
+                            <TextBlock Grid.Row="1" Text="{Binding ExplorerHeadline}" FontSize="20" FontWeight="SemiBold" Margin="0,6,0,8" />
+                            <TextBlock Grid.Row="2" Text="{Binding ExplorerSubtext}" FontSize="11.5" Opacity="0.72" TextWrapping="Wrap" VerticalAlignment="Bottom" />
+                        </Grid>
+                    </Border>
+                </Grid>
+
+                <!-- 进程工具栏：现代分段切换 + 搜索框 -->
+                <DockPanel Grid.Row="2" Margin="0,0,0,10">
+                    <Border DockPanel.Dock="Left"
+                            Background="{StaticResource CardSurfaceBrush}"
+                            BorderBrush="{StaticResource SubtleBorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="6"
+                            Padding="2">
+                        <StackPanel Orientation="Horizontal">
+                            <RadioButton GroupName="ProcViewMode"
+                                         Style="{StaticResource SegmentedToggleStyle}"
+                                         Content="应用聚合"
+                                         IsChecked="{Binding IsAppGroupedView}" />
+                            <RadioButton GroupName="ProcViewMode"
+                                         Style="{StaticResource SegmentedToggleStyle}"
+                                         Content="全部进程"
+                                         IsChecked="{Binding IsFlatProcessView}" />
+                        </StackPanel>
+                    </Border>
+
+                    <Border DockPanel.Dock="Right"
+                            Width="240"
+                            Background="{StaticResource CardSurfaceBrush}"
+                            BorderBrush="{StaticResource SubtleBorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="6"
+                            Padding="8,0">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0"
+                                       Text="&#xE721;"
+                                       FontFamily="Segoe MDL2 Assets"
+                                       FontSize="12"
+                                       Opacity="0.55"
+                                       VerticalAlignment="Center"
+                                       Margin="0,0,6,0" />
+                            <TextBox Grid.Column="1"
+                                     Text="{Binding ProcessSearchText, UpdateSourceTrigger=PropertyChanged}"
+                                     BorderThickness="0"
+                                     Background="Transparent"
+                                     VerticalContentAlignment="Center"
+                                     Height="30"
+                                     ToolTip="按应用名、进程名或 PID 筛选" />
+                        </Grid>
+                    </Border>
+                </DockPanel>
+
+                <!-- 进程卡片容器 -->
+                <Border Grid.Row="3" Style="{StaticResource CardBorderStyle}" Padding="0">
+                    <Grid>
+                        <!-- 应用聚合视图 -->
+                        <DataGrid Visibility="{Binding IsAppGroupedView, Converter={StaticResource BoolToVis}}"
+                                  Style="{StaticResource ModernDataGridStyle}"
+                                  ItemsSource="{Binding AppGroups}"
+                                  RowDetailsVisibilityMode="VisibleWhenSelected">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="应用" Binding="{Binding DisplayName}" Width="2*" ElementStyle="{StaticResource LeftAlignCellText}" />
+                                <DataGridTextColumn Header="进程" Binding="{Binding ProcessCount}" Width="58" ElementStyle="{StaticResource RightAlignCellText}" />
+                                <DataGridTemplateColumn Header="类别" Width="74">
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <Border Background="{Binding Category, Converter={StaticResource ProcCategoryBrush}}"
+                                                    CornerRadius="4"
+                                                    Padding="7,2"
+                                                    HorizontalAlignment="Left"
+                                                    VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding Category, Converter={StaticResource ProcCategoryConv}}" FontSize="11.5" />
+                                            </Border>
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                </DataGridTemplateColumn>
+                                <DataGridTextColumn Header="CPU" Binding="{Binding TotalCpuPercent, StringFormat={}{0:F1}%}" Width="76" ElementStyle="{StaticResource RightAlignCellText}" />
+                                <DataGridTextColumn Header="私有内存" Binding="{Binding TotalPrivateWorkingSetBytes, Converter={StaticResource BytesToHuman}}" Width="100" ElementStyle="{StaticResource RightAlignCellText}" />
+                                <DataGridTextColumn Header="磁盘读" Binding="{Binding TotalDiskReadBytesPerSec, Converter={StaticResource BytesToHuman}}" Width="92" ElementStyle="{StaticResource RightAlignCellText}" />
+                                <DataGridTextColumn Header="磁盘写" Binding="{Binding TotalDiskWriteBytesPerSec, Converter={StaticResource BytesToHuman}}" Width="92" ElementStyle="{StaticResource RightAlignCellText}" />
+                                <DataGridTextColumn Header="IOPS" Binding="{Binding TotalIoOpsPerSec, Converter={StaticResource IopsFormat}}" Width="76" ElementStyle="{StaticResource RightAlignCellText}" />
+                            </DataGrid.Columns>
+                            <DataGrid.RowDetailsTemplate>
                                 <DataTemplate>
-                                    <Border Margin="0,0,0,10" Padding="14" CornerRadius="6" BorderThickness="1" BorderBrush="#40808080">
-                                        <StackPanel>
+                                    <Border Margin="20,4,12,8" Padding="10,6" Background="#0A808080" BorderBrush="{StaticResource SubtleBorderBrush}" BorderThickness="1" CornerRadius="6">
+                                        <ItemsControl ItemsSource="{Binding Processes}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Grid Margin="0,3">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="84" />
+                                                            <ColumnDefinition Width="2*" />
+                                                            <ColumnDefinition Width="74" />
+                                                            <ColumnDefinition Width="96" />
+                                                            <ColumnDefinition Width="90" />
+                                                            <ColumnDefinition Width="90" />
+                                                            <ColumnDefinition Width="74" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock Grid.Column="0" Text="{Binding Pid, StringFormat=PID {0}}" FontSize="12" Opacity="0.75" />
+                                                        <TextBlock Grid.Column="1" Text="{Binding ProcessName}" FontSize="12" />
+                                                        <TextBlock Grid.Column="2" Text="{Binding CpuPercent, StringFormat={}{0:F1}%}" FontSize="12" HorizontalAlignment="Right" />
+                                                        <TextBlock Grid.Column="3" Text="{Binding PrivateWorkingSetBytes, Converter={StaticResource BytesToHuman}}" FontSize="12" HorizontalAlignment="Right" />
+                                                        <TextBlock Grid.Column="4" Text="{Binding DiskReadBytesPerSec, Converter={StaticResource BytesToHuman}}" FontSize="12" HorizontalAlignment="Right" />
+                                                        <TextBlock Grid.Column="5" Text="{Binding DiskWriteBytesPerSec, Converter={StaticResource BytesToHuman}}" FontSize="12" HorizontalAlignment="Right" />
+                                                        <TextBlock Grid.Column="6" Text="{Binding IoOpsPerSec, Converter={StaticResource IopsFormat}}" FontSize="12" HorizontalAlignment="Right" />
+                                                    </Grid>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </Border>
+                                </DataTemplate>
+                            </DataGrid.RowDetailsTemplate>
+                        </DataGrid>
+
+                        <!-- 全部进程平面视图 -->
+                        <DataGrid Visibility="{Binding IsFlatProcessView, Converter={StaticResource BoolToVis}}"
+                                  Style="{StaticResource ModernDataGridStyle}"
+                                  ItemsSource="{Binding FlatProcesses}">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="PID" Binding="{Binding Pid}" Width="68" ElementStyle="{StaticResource RightAlignCellText}" />
+                                <DataGridTextColumn Header="进程" Binding="{Binding ProcessName}" Width="1.4*" ElementStyle="{StaticResource LeftAlignCellText}" />
+                                <DataGridTextColumn Header="应用描述" Binding="{Binding DisplayName}" Width="1.6*" ElementStyle="{StaticResource LeftAlignCellText}" />
+                                <DataGridTemplateColumn Header="类别" Width="70">
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <Border Background="{Binding Category, Converter={StaticResource ProcCategoryBrush}}"
+                                                    CornerRadius="4"
+                                                    Padding="7,2"
+                                                    HorizontalAlignment="Left"
+                                                    VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding Category, Converter={StaticResource ProcCategoryConv}}" FontSize="11.5" />
+                                            </Border>
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                </DataGridTemplateColumn>
+                                <DataGridTextColumn Header="CPU" Binding="{Binding CpuPercent, StringFormat={}{0:F1}%}" Width="72" ElementStyle="{StaticResource RightAlignCellText}" />
+                                <DataGridTextColumn Header="私有内存" Binding="{Binding PrivateWorkingSetBytes, Converter={StaticResource BytesToHuman}}" Width="96" ElementStyle="{StaticResource RightAlignCellText}" />
+                                <DataGridTextColumn Header="磁盘读" Binding="{Binding DiskReadBytesPerSec, Converter={StaticResource BytesToHuman}}" Width="88" ElementStyle="{StaticResource RightAlignCellText}" />
+                                <DataGridTextColumn Header="磁盘写" Binding="{Binding DiskWriteBytesPerSec, Converter={StaticResource BytesToHuman}}" Width="88" ElementStyle="{StaticResource RightAlignCellText}" />
+                                <DataGridTextColumn Header="IOPS" Binding="{Binding IoOpsPerSec, Converter={StaticResource IopsFormat}}" Width="72" ElementStyle="{StaticResource RightAlignCellText}" />
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </Grid>
+                </Border>
+            </Grid>
+
+            <!-- ==================== 2. 性能听诊（含 I/O 卡顿检测） ==================== -->
+            <Grid Grid.Row="1" Visibility="{Binding SelectedTabIndex, Converter={StaticResource TabToVis}, ConverterParameter=1}">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <TextBlock Grid.Row="0" Text="性能听诊" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,14" />
+
+                <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,12">
+                    <Button Content="立即听诊（60 秒回放 + I/O 探针）" Style="{StaticResource PrimaryButtonStyle}" Command="{Binding RunInstantReplayCommand}" Margin="0,0,10,0" />
+                    <Button Content="实时复核 10 秒" Style="{StaticResource SecondaryButtonStyle}" Command="{Binding RunLiveVerifyCommand}" Margin="0,0,10,0" />
+                    <Button Content="取消" Style="{StaticResource SecondaryButtonStyle}" Command="{Binding CancelLiveVerifyCommand}" Margin="0,0,14,0" />
+                    <TextBlock Text="{Binding DiagnosticsStatusText}" VerticalAlignment="Center" Opacity="0.78" />
+                </StackPanel>
+
+                <ProgressBar Grid.Row="2"
+                             Visibility="{Binding IsLiveVerifying, Converter={StaticResource BoolToVis}}"
+                             Value="{Binding LiveVerifyProgress, Mode=OneWay}"
+                             Maximum="10"
+                             Height="4"
+                             Foreground="{StaticResource AccentBrush}"
+                             Margin="0,0,0,12" />
+
+                <!-- 文件系统实测微探针结果 -->
+                <Border Grid.Row="3"
+                        Visibility="{Binding ProbeSummaryText, Converter={StaticResource NonEmptyToVis}}"
+                        Style="{StaticResource CardBorderStyle}"
+                        Padding="14,10"
+                        Margin="0,0,0,10">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="&#xEDA2;" FontFamily="Segoe MDL2 Assets" FontSize="14" Opacity="0.8" VerticalAlignment="Center" Margin="0,0,8,0" />
+                        <TextBlock Text="{Binding ProbeSummaryText}" VerticalAlignment="Center" FontSize="12.5" />
+                    </StackPanel>
+                </Border>
+
+                <!-- 过去 60 秒尖峰回放横幅（CPU / 磁盘高延迟 / Explorer 卡顿） -->
+                <Border Grid.Row="4"
+                        Visibility="{Binding HistoricalSpikeNote, Converter={StaticResource NonEmptyToVis}}"
+                        Margin="0,0,0,12"
+                        Padding="14,10"
+                        CornerRadius="8"
+                        BorderThickness="1"
+                        BorderBrush="#600078D4"
+                        Background="#140078D4">
+                    <TextBlock Text="{Binding HistoricalSpikeNote}" TextWrapping="Wrap" LineHeight="20" />
+                </Border>
+
+                <ScrollViewer Grid.Row="5" VerticalScrollBarVisibility="Auto">
+                    <ItemsControl ItemsSource="{Binding DiagnosticFindings}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,12" Padding="0">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="4" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <Border Grid.Column="0"
+                                                Background="{Binding Severity, Converter={StaticResource SeverityBrush}}"
+                                                CornerRadius="8,0,0,8" />
+                                        <StackPanel Grid.Column="1" Margin="16,14">
                                             <DockPanel>
                                                 <TextBlock Text="{Binding Title}" FontSize="15" FontWeight="SemiBold" DockPanel.Dock="Left" />
-                                                <TextBlock Text="{Binding Severity}" DockPanel.Dock="Right" HorizontalAlignment="Right" FontWeight="SemiBold" Opacity="0.8" />
+                                                <Border DockPanel.Dock="Right"
+                                                        HorizontalAlignment="Right"
+                                                        Background="{Binding Severity, Converter={StaticResource SeverityBrush}}"
+                                                        CornerRadius="4"
+                                                        Padding="8,2">
+                                                    <TextBlock Text="{Binding Severity, Converter={StaticResource SeverityLabel}}"
+                                                               Foreground="White"
+                                                               FontSize="11.5"
+                                                               FontWeight="SemiBold" />
+                                                </Border>
                                             </DockPanel>
-                                            <TextBlock Text="{Binding EvidenceSummary}" Margin="0,6,0,0" TextWrapping="Wrap" />
-                                            <TextBlock Text="{Binding SamplingWindowDescription, StringFormat=采样窗口：{0}}" Margin="0,4,0,0" FontSize="12" Opacity="0.75" />
-                                            <TextBlock Text="{Binding ThresholdBasis, StringFormat=判定依据：{0}}" Margin="0,2,0,0" FontSize="12" Opacity="0.75" />
-                                            <TextBlock Text="{Binding Recommendation, StringFormat=处置建议：{0}}" Margin="0,6,0,0" TextWrapping="Wrap" />
 
-                                            <Button Content="跳转至空间清理预览"
+                                            <TextBlock Text="{Binding EvidenceSummary}" Margin="0,8,0,0" TextWrapping="Wrap" FontSize="13" />
+                                            <TextBlock Text="{Binding Recommendation}" Margin="0,6,0,0" TextWrapping="Wrap" Opacity="0.88" />
+
+                                            <StackPanel Orientation="Horizontal" Margin="0,8,0,0" Opacity="0.62">
+                                                <TextBlock Text="{Binding SamplingWindowDescription, StringFormat=窗口：{0}}" FontSize="11.5" Margin="0,0,16,0" />
+                                                <TextBlock Text="{Binding ThresholdBasis, StringFormat=规则：{0}}" FontSize="11.5" TextTrimming="CharacterEllipsis" />
+                                            </StackPanel>
+
+                                            <Button Content="前往空间清理"
+                                                    Style="{StaticResource PrimaryButtonStyle}"
                                                     Visibility="{Binding SuggestedAction, Converter={StaticResource CleanupActionToVis}}"
                                                     Command="{Binding DataContext.NavigateToCleanupCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                                     HorizontalAlignment="Left"
-                                                    Margin="0,8,0,0"
-                                                    Padding="12,4" />
+                                                    Margin="0,10,0,0" />
 
-                                            <ItemsControl ItemsSource="{Binding Culprits}" Margin="0,8,0,0">
+                                            <ItemsControl ItemsSource="{Binding Culprits}" Margin="0,10,0,0">
                                                 <ItemsControl.ItemTemplate>
                                                     <DataTemplate>
-                                                        <DockPanel Margin="0,4,0,0">
-                                                            <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
-                                                                <Button Content="打开所在位置"
-                                                                        Command="{Binding DataContext.OpenProcessLocationCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                                        CommandParameter="{Binding}"
-                                                                        Margin="0,0,8,0"
-                                                                        Padding="8,3" />
-                                                                <Button Content="温和请求关闭"
-                                                                        IsEnabled="{Binding CanGracefulClose}"
-                                                                        ToolTip="{Binding CloseBlockReason}"
-                                                                        Command="{Binding DataContext.GracefulCloseProcessCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                                        CommandParameter="{Binding}"
-                                                                        Padding="8,3" />
-                                                            </StackPanel>
-                                                            <TextBlock VerticalAlignment="Center" TextWrapping="Wrap">
-                                                                <Run Text="{Binding DisplayName, Mode=OneWay}" FontWeight="SemiBold" />
-                                                                <Run Text="{Binding Pid, StringFormat=' (PID {0}) — ', Mode=OneWay}" />
-                                                                <Run Text="{Binding AverageCpuPercent, StringFormat='CPU {0:F1}% / ', Mode=OneWay}" />
-                                                                <Run Text="{Binding EquivalentLogicalCores, StringFormat='约 {0:F1} 核', Mode=OneWay}" />
-                                                            </TextBlock>
-                                                        </DockPanel>
+                                                        <Border Margin="0,4,0,0" Padding="10,7" CornerRadius="6" Background="#0A808080" BorderBrush="{StaticResource SubtleBorderBrush}" BorderThickness="1">
+                                                            <DockPanel>
+                                                                <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                                                                    <Button Content="打开位置"
+                                                                            Style="{StaticResource SmallActionButtonStyle}"
+                                                                            Command="{Binding DataContext.OpenProcessLocationCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                            CommandParameter="{Binding}"
+                                                                            Margin="0,0,6,0" />
+                                                                    <Button Content="关闭窗口"
+                                                                            Style="{StaticResource SmallActionButtonStyle}"
+                                                                            IsEnabled="{Binding CanGracefulClose}"
+                                                                            ToolTip="{Binding CloseBlockReason}"
+                                                                            Command="{Binding DataContext.GracefulCloseProcessCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                            CommandParameter="{Binding}" />
+                                                                </StackPanel>
+                                                                <TextBlock VerticalAlignment="Center" TextWrapping="Wrap" FontSize="12.5">
+                                                                    <Run Text="{Binding DisplayName, Mode=OneWay}" FontWeight="SemiBold" />
+                                                                    <Run Text="{Binding Pid, StringFormat=' (PID {0})', Mode=OneWay}" Foreground="#888888" />
+                                                                    <Run Text="{Binding AverageCpuPercent, StringFormat='  ·  CPU {0:F1}%', Mode=OneWay}" />
+                                                                    <Run Text="{Binding AverageDiskBytesPerSec, Converter={StaticResource BytesToHuman}, StringFormat='  ·  磁盘 {0}', Mode=OneWay}" />
+                                                                    <Run Text="{Binding AverageIoOpsPerSec, Converter={StaticResource IopsFormat}, StringFormat='  ·  IOPS {0}', Mode=OneWay}" />
+                                                                </TextBlock>
+                                                            </DockPanel>
+                                                        </Border>
                                                     </DataTemplate>
                                                 </ItemsControl.ItemTemplate>
                                             </ItemsControl>
                                         </StackPanel>
-                                    </Border>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </ScrollViewer>
-                </Grid>
-            </TabItem>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+            </Grid>
 
-            <!-- 3. 空间清理 -->
-            <TabItem Header="空间清理">
-                <Grid Margin="12">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="*" />
-                    </Grid.RowDefinitions>
+            <!-- ==================== 3. 空间清理 ==================== -->
+            <Grid Grid.Row="1" Visibility="{Binding SelectedTabIndex, Converter={StaticResource TabToVis}, ConverterParameter=2}">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
 
-                    <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,12">
-                        <Button Content="扫描可清理空间" Command="{Binding ScanCleanupCommand}" Padding="14,6" Margin="0,0,10,0" />
-                        <Button Content="预览并清理" Command="{Binding ExecuteCleanupCommand}" Padding="14,6" Margin="0,0,16,0" />
-                        <TextBlock Text="{Binding CleanupStatusText}" VerticalAlignment="Center" TextWrapping="Wrap" />
-                    </StackPanel>
+                <TextBlock Grid.Row="0" Text="空间清理" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,14" />
 
-                    <DataGrid Grid.Row="1"
-                              ItemsSource="{Binding CleanupCategories}"
-                              AutoGenerateColumns="False"
-                              CanUserAddRows="False">
+                <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,14">
+                    <Button Content="扫描可清理空间" Style="{StaticResource PrimaryButtonStyle}" Command="{Binding ScanCleanupCommand}" Margin="0,0,10,0" />
+                    <Button Content="预览并清理" Style="{StaticResource SecondaryButtonStyle}" Command="{Binding ExecuteCleanupCommand}" Margin="0,0,16,0" />
+                    <TextBlock Text="{Binding CleanupStatusText}" VerticalAlignment="Center" Opacity="0.8" />
+                </StackPanel>
+
+                <Border Grid.Row="2" Style="{StaticResource CardBorderStyle}" Padding="0">
+                    <DataGrid Style="{StaticResource ModernDataGridStyle}"
+                              IsReadOnly="False"
+                              ItemsSource="{Binding CleanupCategories}">
                         <DataGrid.Columns>
-                            <DataGridCheckBoxColumn Header="勾选" Binding="{Binding IsSelected, UpdateSourceTrigger=PropertyChanged}" Width="60" />
-                            <DataGridTextColumn Header="分类" Binding="{Binding DisplayName}" IsReadOnly="True" Width="1.2*" />
-                            <DataGridTextColumn Header="说明" Binding="{Binding Description}" IsReadOnly="True" Width="2.2*" />
-                            <DataGridTextColumn Header="候选数" Binding="{Binding CandidateFileCount}" IsReadOnly="True" Width="80" />
-                            <DataGridTextColumn Header="预计释放" Binding="{Binding CandidateSizeText}" IsReadOnly="True" Width="1.2*" />
-                            <DataGridTextColumn Header="跳过原因统计" Binding="{Binding SkipSummaryText}" IsReadOnly="True" Width="1.8*" />
+                            <DataGridCheckBoxColumn Header="选择" Binding="{Binding IsSelected, UpdateSourceTrigger=PropertyChanged}" Width="56" />
+                            <DataGridTextColumn Header="分类" Binding="{Binding DisplayName}" IsReadOnly="True" Width="1.2*" ElementStyle="{StaticResource LeftAlignCellText}" />
+                            <DataGridTextColumn Header="范围说明" Binding="{Binding Description}" IsReadOnly="True" Width="2.2*" ElementStyle="{StaticResource LeftAlignCellText}" />
+                            <DataGridTextColumn Header="候选数" Binding="{Binding CandidateFileCount}" IsReadOnly="True" Width="76" ElementStyle="{StaticResource RightAlignCellText}" />
+                            <DataGridTextColumn Header="预计释放" Binding="{Binding CandidateSizeText}" IsReadOnly="True" Width="110" ElementStyle="{StaticResource RightAlignCellText}" />
+                            <DataGridTextColumn Header="跳过统计" Binding="{Binding SkipSummaryText}" IsReadOnly="True" Width="1.6*" ElementStyle="{StaticResource LeftAlignCellText}" />
                         </DataGrid.Columns>
                     </DataGrid>
-                </Grid>
-            </TabItem>
+                </Border>
+            </Grid>
 
-            <!-- 4. 启动项管理 -->
-            <TabItem Header="启动项管理">
-                <Grid Margin="12">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="*" />
-                        <RowDefinition Height="Auto" />
-                    </Grid.RowDefinitions>
+            <!-- ==================== 4. 启动项管理 ==================== -->
+            <Grid Grid.Row="1" Visibility="{Binding SelectedTabIndex, Converter={StaticResource TabToVis}, ConverterParameter=3}">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
 
-                    <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,10">
-                        <Button Content="刷新启动项" Command="{Binding RefreshStartupCommand}" Padding="14,6" Margin="0,0,10,0" />
-                        <Button Content="打开 Windows 启动应用设置" Command="{Binding OpenWindowsStartupSettingsCommand}" Padding="14,6" />
-                    </StackPanel>
+                <TextBlock Grid.Row="0" Text="启动项管理" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,14" />
 
-                    <DataGrid Grid.Row="1"
-                              ItemsSource="{Binding StartupItems}"
-                              AutoGenerateColumns="False"
-                              IsReadOnly="True"
-                              CanUserAddRows="False">
+                <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,14">
+                    <Button Content="刷新" Style="{StaticResource PrimaryButtonStyle}" Command="{Binding RefreshStartupCommand}" Margin="0,0,10,0" />
+                    <Button Content="系统启动设置" Style="{StaticResource SecondaryButtonStyle}" Command="{Binding OpenWindowsStartupSettingsCommand}" />
+                </StackPanel>
+
+                <Border Grid.Row="2" Style="{StaticResource CardBorderStyle}" Padding="0">
+                    <DataGrid Style="{StaticResource ModernDataGridStyle}" ItemsSource="{Binding StartupItems}">
                         <DataGrid.Columns>
-                            <DataGridTextColumn Header="名称" Binding="{Binding Name}" Width="1.3*" />
-                            <DataGridTextColumn Header="来源" Binding="{Binding SourceDisplayName}" Width="1.5*" />
-                            <DataGridTextColumn Header="状态" Binding="{Binding EnabledStatusText}" Width="75" />
-                            <DataGridTextColumn Header="签名发布者" Binding="{Binding Publisher}" Width="1.2*" />
-                            <DataGridTextColumn Header="目标文件" Binding="{Binding TargetStatusText}" Width="110" />
-                            <DataGridTextColumn Header="启动影响" Binding="{Binding StartupImpact}" Width="95" />
-                            <DataGridTemplateColumn Header="操作" Width="110">
+                            <DataGridTextColumn Header="名称" Binding="{Binding Name}" Width="1.3*" ElementStyle="{StaticResource LeftAlignCellText}" />
+                            <DataGridTextColumn Header="来源" Binding="{Binding SourceDisplayName}" Width="1.4*" ElementStyle="{StaticResource LeftAlignCellText}" />
+                            <DataGridTemplateColumn Header="状态" Width="76">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
-                                        <Button Content="切换启用/禁用"
+                                        <Border Background="{Binding IsEnabled, Converter={StaticResource StatusBadgeBrush}}"
+                                                CornerRadius="4"
+                                                Padding="7,2"
+                                                HorizontalAlignment="Left"
+                                                VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding EnabledStatusText}" FontSize="11.5" />
+                                        </Border>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTextColumn Header="发布者" Binding="{Binding Publisher}" Width="1.2*" ElementStyle="{StaticResource LeftAlignCellText}" />
+                            <DataGridTemplateColumn Header="目标" Width="108">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <Border Background="{Binding TargetExists, Converter={StaticResource StatusBadgeBrush}, ConverterParameter=danger}"
+                                                CornerRadius="4"
+                                                Padding="7,2"
+                                                HorizontalAlignment="Left"
+                                                VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding TargetStatusText}" FontSize="11.5" />
+                                        </Border>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTemplateColumn Header="操作" Width="100">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <Button Content="启用 / 禁用"
+                                                Style="{StaticResource SmallActionButtonStyle}"
                                                 IsEnabled="{Binding IsUserManageable}"
                                                 Command="{Binding DataContext.ToggleStartupCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                                 CommandParameter="{Binding}"
-                                                Padding="8,2" />
+                                                VerticalAlignment="Center" />
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
                         </DataGrid.Columns>
                     </DataGrid>
+                </Border>
 
-                    <TextBlock Grid.Row="2"
-                               Margin="0,10,0,0"
-                               Opacity="0.75"
-                               TextWrapping="Wrap"
-                               Text="说明：计划任务、系统服务与应用商店（MSIX）包级自启暂不在 v0.1 管理范围内，可点击上方按钮前往 Windows 系统设置或任务管理器查看。用户级修改直接同步 Windows 原生 StartupApproved 注册表，不移动原文件。" />
-                </Grid>
-            </TabItem>
+                <TextBlock Grid.Row="3"
+                           Margin="2,10,0,0"
+                           FontSize="12"
+                           Opacity="0.6"
+                           Text="系统级启动项为只读；计划任务、系统服务与商店应用自启可在系统启动设置中查看。" />
+            </Grid>
 
-            <!-- 5. 操作历史 -->
-            <TabItem Header="操作历史">
-                <Grid Margin="12">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="*" />
-                    </Grid.RowDefinitions>
+            <!-- ==================== 5. 操作历史 ==================== -->
+            <Grid Grid.Row="1" Visibility="{Binding SelectedTabIndex, Converter={StaticResource TabToVis}, ConverterParameter=4}">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
 
-                    <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,10">
-                        <Button Content="刷新历史" Command="{Binding RefreshHistoryCommand}" Padding="14,6" />
-                    </StackPanel>
+                <TextBlock Grid.Row="0" Text="操作历史" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,14" />
 
-                    <DataGrid Grid.Row="1"
-                              ItemsSource="{Binding HistoryRecords}"
-                              AutoGenerateColumns="False"
-                              IsReadOnly="True"
-                              CanUserAddRows="False">
+                <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,14">
+                    <Button Content="刷新" Style="{StaticResource SecondaryButtonStyle}" Command="{Binding RefreshHistoryCommand}" />
+                </StackPanel>
+
+                <Border Grid.Row="2" Style="{StaticResource CardBorderStyle}" Padding="0">
+                    <DataGrid Style="{StaticResource ModernDataGridStyle}" ItemsSource="{Binding HistoryRecords}">
                         <DataGrid.Columns>
-                            <DataGridTextColumn Header="时间 (UTC)" Binding="{Binding TimestampUtc, StringFormat={}{0:yyyy-MM-dd HH:mm:ss}}" Width="150" />
-                            <DataGridTextColumn Header="类型" Binding="{Binding Kind}" Width="120" />
-                            <DataGridTextColumn Header="状态" Binding="{Binding Status}" Width="125" />
-                            <DataGridTextColumn Header="目标摘要" Binding="{Binding TargetSummary}" Width="1.6*" />
-                            <DataGridTextColumn Header="实测结果" Binding="{Binding ResultSummary}" Width="2.2*" />
-                            <DataGridTemplateColumn Header="撤销" Width="90">
+                            <DataGridTextColumn Header="时间 (UTC)" Binding="{Binding TimestampUtc, StringFormat={}{0:yyyy-MM-dd HH:mm:ss}}" Width="148" ElementStyle="{StaticResource LeftAlignCellText}" />
+                            <DataGridTextColumn Header="类型" Binding="{Binding Kind, Converter={StaticResource ActionKindLabel}}" Width="96" ElementStyle="{StaticResource LeftAlignCellText}" />
+                            <DataGridTextColumn Header="状态" Binding="{Binding Status, Converter={StaticResource ActionStatusLabel}}" Width="92" ElementStyle="{StaticResource LeftAlignCellText}" />
+                            <DataGridTextColumn Header="目标" Binding="{Binding TargetSummary}" Width="1.5*" ElementStyle="{StaticResource LeftAlignCellText}" />
+                            <DataGridTextColumn Header="结果" Binding="{Binding ResultSummary}" Width="2.1*" ElementStyle="{StaticResource LeftAlignCellText}" />
+                            <DataGridTemplateColumn Header="操作" Width="76">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
                                         <Button Content="撤销"
+                                                Style="{StaticResource SmallActionButtonStyle}"
                                                 IsEnabled="{Binding CanUndo}"
                                                 Command="{Binding DataContext.UndoHistoryCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                                 CommandParameter="{Binding}"
-                                                Padding="10,2" />
+                                                VerticalAlignment="Center" />
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
                         </DataGrid.Columns>
                     </DataGrid>
-                </Grid>
-            </TabItem>
-        </TabControl>
-
-        <StatusBar Grid.Row="1" Margin="0,8,0,0">
-            <StatusBarItem>
-                <TextBlock Text="{Binding BannerMessage}" />
-            </StatusBarItem>
-        </StatusBar>
+                </Border>
+            </Grid>
+        </Grid>
     </Grid>
 </Window>

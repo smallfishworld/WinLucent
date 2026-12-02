@@ -15,6 +15,14 @@ public sealed class DiagnosticRuleEvaluator
     public const double PagesInputThresholdPerSec = 50.0;
     public const double PageReadsThresholdPerSec = 20.0;
     public const double CommitCriticalThresholdPercent = 90.0;
+    public const double DiskLatencyWarningMs = 25.0;
+    public const double DiskLatencySevereMs = 50.0;
+    public const double DiskQueueCongestionThreshold = 2.0;
+    public const double DiskActiveHighPercent = 80.0;
+    public const double BackgroundHighIopsThreshold = 500.0;
+    public const double ExplorerSlowResponseMs = 150.0;
+    public const double ProbeSyncWriteSlowMs = 80.0;
+    public const double ProbeDirEnumSlowMs = 150.0;
     public const ulong SystemDriveLowFreeBytes = 10UL * 1024 * 1024 * 1024; // 10 GiB
     public const double SystemDriveLowFreePercent = 5.0;
 
@@ -29,11 +37,13 @@ public sealed class DiagnosticRuleEvaluator
 
     public IReadOnlyList<DiagnosticFinding> EvaluateWindow(
         IReadOnlyList<TelemetryFrame> windowFrames,
-        string windowLabel)
+        string windowLabel,
+        FileSystemProbeResult? probeResult = null)
     {
         var findings = new List<DiagnosticFinding>();
         if (windowFrames.Count == 0)
         {
+            EvaluateFileSystemProbe(probeResult, windowLabel, findings);
             findings.Add(new DiagnosticFinding(
                 DiagnosticRuleId.InsufficientSamples,
                 DiagnosticSeverity.InsufficientData,
@@ -49,6 +59,7 @@ public sealed class DiagnosticRuleEvaluator
 
         // 系统卷空间检查只需最新帧即可判定
         EvaluateSystemDriveSpace(windowFrames[^1], windowLabel, findings);
+        EvaluateFileSystemProbe(probeResult, windowLabel, findings);
 
         if (windowFrames.Count < RequiredWindowSamples)
         {
@@ -78,19 +89,28 @@ public sealed class DiagnosticRuleEvaluator
         EvaluateMemoryAndSwap(evalSlice, windowLabel, findings);
         EvaluateCommitLimit(evalSlice, windowLabel, findings);
 
+        var diskStutterTriggered = EvaluateDiskIoStutter(evalSlice, windowLabel, findings);
+        if (!diskStutterTriggered)
+        {
+            EvaluateHighIopsBackgroundStorm(evalSlice, windowLabel, findings);
+        }
+        EvaluateExplorerUiStall(evalSlice, windowLabel, findings);
+
         var hasWarningOrCritical = findings.Any(f => f.Severity is DiagnosticSeverity.Warning or DiagnosticSeverity.Critical);
         if (!hasWarningOrCritical)
         {
             var avgCpu = evalSlice.Average(f => f.System.CpuUsagePercent);
             var avgAvailMem = evalSlice.Average(f => f.System.AvailablePhysicalPercent);
+            var latencySamples = evalSlice.Where(f => f.System.EffectiveDiskLatencyMs.IsAvailable).Select(f => f.System.EffectiveDiskLatencyMs.Value).ToList();
+            var latencyText = latencySamples.Count > 0 ? $"，平均磁盘延迟 {latencySamples.Average():F1} ms" : string.Empty;
             findings.Add(new DiagnosticFinding(
                 DiagnosticRuleId.NoAnomaly,
                 DiagnosticSeverity.Info,
-                "本次未检测到异常信号",
-                $"窗口内平均整机 CPU {avgCpu:F1}%，平均可用物理内存 {avgAvailMem:F1}%，各项核心指标均处于正常区间。",
+                "未检测到性能或 I/O 异常",
+                $"窗口内平均 CPU {avgCpu:F1}%，可用物理内存 {avgAvailMem:F1}%{latencyText}，各项指标正常。",
                 windowLabel,
-                "所有 8/10 持续异常规则均未触发",
-                "当前系统运行健康，无需执行额外干预。",
+                "所有 CPU / 内存 / I/O 延迟与文件管理器响应规则均未触发",
+                "当前系统与磁盘响应正常。",
                 DiagnosticSuggestedAction.None,
                 Array.Empty<DiagnosticProcessEvidence>()));
         }
@@ -334,10 +354,227 @@ public sealed class DiagnosticRuleEvaluator
                 $"系统盘 {sys.SystemDriveName} 当前仅剩 {freeGiB:F2} GiB（占总容量 {totalGiB:F1} GiB 的 {sys.SystemDriveFreePercent:F1}%）。",
                 windowLabel,
                 "系统卷可用空间 < 10 GiB 或 < 总容量的 5%",
-                "磁盘余量过低会影响页面文件扩展与系统流畅度，建议前往「空间清理」预览可安全释放的用户临时文件与崩溃转储。",
+                "磁盘余量过低会影响页面文件扩展与文件写入性能，建议前往「空间清理」释放过期临时文件。",
                 DiagnosticSuggestedAction.OpenCleanupPreview,
                 Array.Empty<DiagnosticProcessEvidence>()));
         }
+    }
+
+    private bool EvaluateDiskIoStutter(
+        IReadOnlyList<TelemetryFrame> frames,
+        string windowLabel,
+        List<DiagnosticFinding> findings)
+    {
+        var latencyFrames = frames.Where(f => f.System.EffectiveDiskLatencyMs.IsAvailable).ToList();
+        if (latencyFrames.Count < 5)
+        {
+            return false;
+        }
+
+        var severeCount = latencyFrames.Count(f => f.System.EffectiveDiskLatencyMs.Value >= DiskLatencySevereMs);
+        var congestedCount = latencyFrames.Count(f =>
+        {
+            var lat = f.System.EffectiveDiskLatencyMs.Value;
+            var queueHigh = f.System.EffectiveDiskQueueLength.IsAvailable && f.System.EffectiveDiskQueueLength.Value >= DiskQueueCongestionThreshold;
+            var activeHigh = f.System.SystemDriveActivePercent.IsAvailable && f.System.SystemDriveActivePercent.Value >= DiskActiveHighPercent;
+            return lat >= DiskLatencyWarningMs && (queueHigh || activeHigh);
+        });
+
+        if (severeCount < 3 && congestedCount < 6)
+        {
+            return false;
+        }
+
+        var avgLat = latencyFrames.Average(f => f.System.EffectiveDiskLatencyMs.Value);
+        var maxLat = latencyFrames.Max(f => f.System.EffectiveDiskLatencyMs.Value);
+        var queueVals = frames.Where(f => f.System.EffectiveDiskQueueLength.IsAvailable).Select(f => f.System.EffectiveDiskQueueLength.Value).ToList();
+        var avgQueue = queueVals.Count > 0 ? queueVals.Average() : 0.0;
+        var culprits = AggregateTopIoProcesses(frames).Take(5).ToList();
+
+        var severity = severeCount >= 3 || maxLat >= 100.0 ? DiagnosticSeverity.Critical : DiagnosticSeverity.Warning;
+        findings.Add(new DiagnosticFinding(
+            DiagnosticRuleId.DiskIoStutter,
+            severity,
+            "磁盘 I/O 拥堵（导致文件操作卡顿）",
+            $"窗口内磁盘平均响应延迟 {avgLat:F1} ms（峰值 {maxLat:F1} ms），平均等待队列 {avgQueue:F1}，高延迟帧数 {Math.Max(severeCount, congestedCount)}/10。",
+            windowLabel,
+            "单次 I/O 延迟 ≥ 50 ms 持续 ≥ 3/10 帧，或延迟 ≥ 25 ms 且队列 ≥ 2 / 活跃度 ≥ 80% 达 6/10 帧",
+            "请检查下方磁盘读写与 IOPS 最高的进程（常见原因：杀毒全盘扫描、搜索索引、云盘同步、大文件下载或慢速外接存储）。",
+            culprits.Any(c => c.CanGracefulClose) ? DiagnosticSuggestedAction.GracefulCloseProcess : DiagnosticSuggestedAction.None,
+            culprits));
+
+        return true;
+    }
+
+    private void EvaluateHighIopsBackgroundStorm(
+        IReadOnlyList<TelemetryFrame> frames,
+        string windowLabel,
+        List<DiagnosticFinding> findings)
+    {
+        var elevatedLatencyFrames = frames.Count(f =>
+            f.System.EffectiveDiskLatencyMs.IsAvailable && f.System.EffectiveDiskLatencyMs.Value >= 15.0);
+        if (elevatedLatencyFrames < 5)
+        {
+            return;
+        }
+
+        var topIo = AggregateTopIoProcesses(frames)
+            .Where(p => p.AverageIoOpsPerSec >= BackgroundHighIopsThreshold)
+            .Take(5)
+            .ToList();
+
+        if (topIo.Count == 0)
+        {
+            return;
+        }
+
+        var top = topIo[0];
+        findings.Add(new DiagnosticFinding(
+            DiagnosticRuleId.HighIopsBackgroundStorm,
+            DiagnosticSeverity.Warning,
+            "后台高频小文件读写（高 IOPS）",
+            $"进程 {top.DisplayName} (PID {top.Pid}) 持续发起约 {top.AverageIoOpsPerSec:F0} 次/秒 I/O 操作，伴随磁盘延迟升高。",
+            windowLabel,
+            "磁盘延迟 ≥ 15 ms 达 5/10 帧且进程平均 IOPS ≥ 500 次/秒",
+            "大量随机小文件读写会明显拖慢文件管理器目录加载，建议暂停后台扫描、索引或云同步任务。",
+            top.CanGracefulClose ? DiagnosticSuggestedAction.GracefulCloseProcess : DiagnosticSuggestedAction.None,
+            topIo));
+    }
+
+    private void EvaluateExplorerUiStall(
+        IReadOnlyList<TelemetryFrame> frames,
+        string windowLabel,
+        List<DiagnosticFinding> findings)
+    {
+        var explorerSamples = frames.Where(f => f.System.ExplorerHealth is { IsRunning: true }).ToList();
+        if (explorerSamples.Count == 0)
+        {
+            return;
+        }
+
+        var slowCount = explorerSamples.Count(f =>
+            f.System.ExplorerHealth!.IsAnyWindowHung || f.System.ExplorerHealth.MaxResponseLatencyMs >= ExplorerSlowResponseMs);
+
+        if (slowCount < 2)
+        {
+            return;
+        }
+
+        var maxRespMs = explorerSamples.Max(f => f.System.ExplorerHealth!.MaxResponseLatencyMs);
+        var anyHung = explorerSamples.Any(f => f.System.ExplorerHealth!.IsAnyWindowHung);
+
+        var diskLatencies = frames.Where(f => f.System.EffectiveDiskLatencyMs.IsAvailable).Select(f => f.System.EffectiveDiskLatencyMs.Value).ToList();
+        var avgDiskLat = diskLatencies.Count > 0 ? diskLatencies.Average() : 0.0;
+        var maxDiskLat = diskLatencies.Count > 0 ? diskLatencies.Max() : 0.0;
+        var diskIsSlow = diskLatencies.Count > 0 && (avgDiskLat >= DiskLatencyWarningMs || maxDiskLat >= DiskLatencySevereMs);
+
+        if (diskIsSlow)
+        {
+            findings.Add(new DiagnosticFinding(
+                DiagnosticRuleId.ExplorerUiBlocked,
+                DiagnosticSeverity.Warning,
+                "文件管理器响应迟缓（受磁盘拥堵拖慢）",
+                $"探测到文件管理器窗口 {slowCount}/10 次响应缓慢（峰值 {maxRespMs:F0} ms{(anyHung ? "，出现无响应" : string.Empty)}），同期磁盘延迟高达 {maxDiskLat:F1} ms。",
+                windowLabel,
+                "文件管理器窗口响应 ≥ 150 ms 或无响应，且同期存在高磁盘延迟",
+                "主因为底层磁盘 I/O 拥堵，建议先处理下方占用磁盘最高的后台进程。",
+                DiagnosticSuggestedAction.None,
+                AggregateTopIoProcesses(frames).Take(5).ToList()));
+        }
+        else
+        {
+            findings.Add(new DiagnosticFinding(
+                DiagnosticRuleId.ExplorerUiBlocked,
+                DiagnosticSeverity.Warning,
+                "文件管理器界面线程阻塞（非磁盘硬件瓶颈）",
+                $"探测到文件管理器窗口 {slowCount}/10 次响应缓慢（峰值 {maxRespMs:F0} ms{(anyHung ? "，出现无响应" : string.Empty)}），但同期磁盘平均延迟仅 {avgDiskLat:F1} ms。",
+                windowLabel,
+                "文件管理器窗口响应 ≥ 150 ms 或无响应，且磁盘平均延迟 < 25 ms",
+                "磁盘本身空闲，卡顿通常源于断开的网络映射盘/SMB 共享、第三方右键菜单 Shell 扩展、云盘图标状态钩子或缩略图解码器阻塞。",
+                DiagnosticSuggestedAction.None,
+                Array.Empty<DiagnosticProcessEvidence>()));
+        }
+    }
+
+    private static void EvaluateFileSystemProbe(
+        FileSystemProbeResult? probeResult,
+        string windowLabel,
+        List<DiagnosticFinding> findings)
+    {
+        if (probeResult is not { Succeeded: true })
+        {
+            return;
+        }
+
+        if (probeResult.SyncWriteLatencyMs >= ProbeSyncWriteSlowMs || probeResult.DirectoryEnumLatencyMs >= ProbeDirEnumSlowMs)
+        {
+            findings.Add(new DiagnosticFinding(
+                DiagnosticRuleId.FileSystemProbeSlow,
+                DiagnosticSeverity.Warning,
+                "文件系统实测响应偏慢",
+                $"4 KiB 同步落盘耗时 {probeResult.SyncWriteLatencyMs:F1} ms，目录元数据枚举耗时 {probeResult.DirectoryEnumLatencyMs:F1} ms。",
+                windowLabel,
+                $"同步写入 ≥ {ProbeSyncWriteSlowMs:F0} ms 或目录枚举 ≥ {ProbeDirEnumSlowMs:F0} ms",
+                "文件创建或目录打开响应显著偏慢，可能存在防病毒实时扫描拦截、磁盘队列拥堵或存储介质老化。",
+                DiagnosticSuggestedAction.None,
+                Array.Empty<DiagnosticProcessEvidence>()));
+        }
+    }
+
+    private List<DiagnosticProcessEvidence> AggregateTopIoProcesses(IReadOnlyList<TelemetryFrame> frames)
+    {
+        var logicalCores = Math.Max(1, frames[^1].System.LogicalProcessorCount);
+        var byKey = new Dictionary<(int Pid, long CreateTime), List<ProcessSample>>();
+        foreach (var frame in frames)
+        {
+            foreach (var p in frame.Processes)
+            {
+                if (p.DiskReadBytesPerSec <= 0 && p.DiskWriteBytesPerSec <= 0 && p.IoOpsPerSec <= 0)
+                {
+                    continue;
+                }
+                var key = (p.Pid, p.CreateTimeTicks);
+                if (!byKey.TryGetValue(key, out var list))
+                {
+                    list = [];
+                    byKey[key] = list;
+                }
+                list.Add(p);
+            }
+        }
+
+        var result = new List<DiagnosticProcessEvidence>(byKey.Count);
+        foreach (var (_, list) in byKey)
+        {
+            var avgDiskBytes = list.Sum(s => s.DiskReadBytesPerSec + s.DiskWriteBytesPerSec) / frames.Count;
+            var avgOps = list.Sum(s => s.IoOpsPerSec) / frames.Count;
+            var avgCpu = list.Sum(s => s.CpuPercent) / frames.Count;
+            var latest = list[^1];
+            var (canClose, reason) = ProcessCloseGuard.Evaluate(latest, _currentSessionId, _currentProcessId);
+
+            result.Add(new DiagnosticProcessEvidence(
+                latest.Pid,
+                latest.DisplayName,
+                latest.ProcessName,
+                latest.ExecutablePath,
+                avgCpu,
+                avgCpu / (100.0 / logicalCores),
+                latest.PrivateWorkingSetBytes,
+                latest.MainWindowHandle,
+                canClose,
+                reason,
+                AverageDiskBytesPerSec: avgDiskBytes,
+                AverageIoOpsPerSec: avgOps));
+        }
+
+        // 综合字节速率与 IOPS 排序（1 IOPS 按 4 KiB 等效权重，避免漏掉高频小文件进程）
+        result.Sort((a, b) =>
+        {
+            var scoreB = b.AverageDiskBytesPerSec + (b.AverageIoOpsPerSec * 4096.0);
+            var scoreA = a.AverageDiskBytesPerSec + (a.AverageIoOpsPerSec * 4096.0);
+            return scoreB.CompareTo(scoreA);
+        });
+        return result;
     }
 
     private List<DiagnosticProcessEvidence> AggregateTopCpuProcesses(IReadOnlyList<TelemetryFrame> frames, int logicalCores)

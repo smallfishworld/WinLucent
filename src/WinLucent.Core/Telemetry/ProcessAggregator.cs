@@ -32,6 +32,7 @@ public static class ProcessAggregator
             ulong totalPws = 0;
             double totalRead = 0;
             double totalWrite = 0;
+            double totalIoOps = 0;
             var bestCategory = ProcessCategory.SystemOrProtected;
             string? bestDisplay = null;
 
@@ -41,6 +42,7 @@ public static class ProcessAggregator
                 totalPws += p.PrivateWorkingSetBytes;
                 totalRead += p.DiskReadBytesPerSec;
                 totalWrite += p.DiskWriteBytesPerSec;
+                totalIoOps += p.IoOpsPerSec;
 
                 if (p.Category < bestCategory)
                 {
@@ -68,7 +70,8 @@ public static class ProcessAggregator
                 TotalPrivateWorkingSetBytes: totalPws,
                 TotalDiskReadBytesPerSec: totalRead,
                 TotalDiskWriteBytesPerSec: totalWrite,
-                Processes: list));
+                Processes: list,
+                TotalIoOpsPerSec: totalIoOps));
         }
 
         groups.Sort((a, b) =>

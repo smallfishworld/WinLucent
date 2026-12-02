@@ -109,6 +109,67 @@ public sealed class DiagnosticsEngineTests
         Assert.True(ProcessCloseGuard.Evaluate(normal, 1, 9999).CanClose);
     }
 
+    [Fact]
+    public void DiskIoStutter_DetectsHighLatencyAndAttributesTopIoProcess()
+    {
+        var heavyIo = MakeProcess(501, "SearchIndexer", "SearchIndexer.exe", cpu: 3.0, isForeground: false, hwnd: 0, diskWriteBytes: 4_000_000, ioOps: 1200);
+        var idleProc = MakeProcess(502, "IdleApp", "idle.exe", cpu: 1.0, isForeground: false, hwnd: 700);
+
+        var frames = Enumerable.Range(0, 10)
+            .Select(i => MakeFrame(i + 1, diskLatencyMs: i < 4 ? 68.0 : 12.0, diskQueue: i < 4 ? 3.5 : 0.2, procs: [heavyIo, idleProc]))
+            .ToList();
+
+        var findings = _evaluator.EvaluateWindow(frames, "io-test");
+        var stutter = Assert.Single(findings, f => f.RuleId == DiagnosticRuleId.DiskIoStutter);
+        Assert.Equal(DiagnosticSeverity.Critical, stutter.Severity);
+        Assert.NotEmpty(stutter.Culprits);
+        Assert.Equal(501, stutter.Culprits[0].Pid);
+        Assert.True(stutter.Culprits[0].AverageIoOpsPerSec >= 1000);
+    }
+
+    [Fact]
+    public void ExplorerUiStall_DistinguishesShellBlockFromDiskCongestion()
+    {
+        var hungExplorer = new ExplorerHealthSnapshot(IsRunning: true, OpenExplorerWindowCount: 2, IsAnyWindowHung: true, MaxResponseLatencyMs: 250.0);
+        var normalExplorer = new ExplorerHealthSnapshot(IsRunning: true, OpenExplorerWindowCount: 2, IsAnyWindowHung: false, MaxResponseLatencyMs: 4.0);
+
+        // 磁盘非常空闲 (3ms)，但 Explorer 无响应 -> 应准确指出“非磁盘硬件瓶颈”
+        var frames = Enumerable.Range(0, 10)
+            .Select(i => MakeFrame(i + 1, diskLatencyMs: 3.0, diskQueue: 0.1, explorerHealth: i < 3 ? hungExplorer : normalExplorer))
+            .ToList();
+
+        var findings = _evaluator.EvaluateWindow(frames, "explorer-test");
+        var stall = Assert.Single(findings, f => f.RuleId == DiagnosticRuleId.ExplorerUiBlocked);
+        Assert.Contains("非磁盘硬件瓶颈", stall.Title);
+        Assert.Contains("Shell 扩展", stall.Recommendation);
+    }
+
+    [Fact]
+    public void InstantReplay_CapturesHistoricalDiskLatencySpikeAfterSubsided()
+    {
+        var buffer = new TelemetryRingBuffer(120);
+        var now = DateTimeOffset.UtcNow;
+        var heavyIo = MakeProcess(601, "CloudSync", "sync.exe", cpu: 2.0, isForeground: false, hwnd: 800, diskReadBytes: 8_000_000, ioOps: 900);
+
+        for (var i = 0; i < 30; i++)
+        {
+            var isSpike = i is >= 8 and <= 10;
+            buffer.Add(MakeFrame(
+                i + 1,
+                diskLatencyMs: isSpike ? 95.0 : 2.0,
+                diskQueue: isSpike ? 4.0 : 0.1,
+                procs: isSpike ? [heavyIo] : [],
+                timestamp: now.AddSeconds(-(30 - i))));
+        }
+
+        var coordinator = new TwoStageDiagnosticsCoordinator(_evaluator);
+        var report = coordinator.RunInstantReplay(buffer);
+
+        Assert.NotNull(report.HistoricalSpikeNote);
+        Assert.Contains("磁盘高延迟峰值", report.HistoricalSpikeNote);
+        Assert.Contains("CloudSync", report.HistoricalSpikeNote);
+    }
+
     private static ProcessSample MakeProcess(
         int pid,
         string display,
@@ -116,7 +177,10 @@ public sealed class DiagnosticsEngineTests
         double cpu,
         bool isForeground,
         nint hwnd,
-        uint sessionId = 1) =>
+        uint sessionId = 1,
+        double diskReadBytes = 0,
+        double diskWriteBytes = 0,
+        double ioOps = 0) =>
         new(
             Pid: pid,
             ParentPid: 1,
@@ -130,9 +194,10 @@ public sealed class DiagnosticsEngineTests
             Category: isForeground ? ProcessCategory.ForegroundApp : ProcessCategory.BackgroundProcess,
             CpuPercent: cpu,
             PrivateWorkingSetBytes: 128UL * 1024 * 1024,
-            DiskReadBytesPerSec: 0,
-            DiskWriteBytesPerSec: 0,
-            MainWindowHandle: hwnd);
+            DiskReadBytesPerSec: diskReadBytes,
+            DiskWriteBytesPerSec: diskWriteBytes,
+            MainWindowHandle: hwnd,
+            IoOpsPerSec: ioOps);
 
     private static TelemetryFrame MakeFrame(
         long seq,
@@ -145,7 +210,11 @@ public sealed class DiagnosticsEngineTests
         ulong driveFreeGiB = 50,
         int foregroundPid = 1,
         IReadOnlyList<ProcessSample>? procs = null,
-        DateTimeOffset? timestamp = null)
+        DateTimeOffset? timestamp = null,
+        double diskLatencyMs = 2.0,
+        double diskQueue = 0.1,
+        double diskActivePct = 5.0,
+        ExplorerHealthSnapshot? explorerHealth = null)
     {
         const ulong totalMem = 16UL * 1024 * 1024 * 1024;
         const ulong commitLimit = 24UL * 1024 * 1024 * 1024;
@@ -170,7 +239,13 @@ public sealed class DiagnosticsEngineTests
                 SystemDriveFreeBytes: driveFreeGiB * 1024UL * 1024 * 1024,
                 SystemDriveTotalBytes: 256UL * 1024 * 1024 * 1024,
                 SystemDriveReadBytesPerSec: MetricValue<double>.Available(1024),
-                SystemDriveWriteBytesPerSec: MetricValue<double>.Available(1024)),
+                SystemDriveWriteBytesPerSec: MetricValue<double>.Available(1024),
+                SystemDriveAvgLatencyMs: MetricValue<double>.Available(diskLatencyMs),
+                SystemDriveQueueLength: MetricValue<double>.Available(diskQueue),
+                SystemDriveActivePercent: MetricValue<double>.Available(diskActivePct),
+                TotalDiskAvgLatencyMs: MetricValue<double>.Available(diskLatencyMs),
+                TotalDiskQueueLength: MetricValue<double>.Available(diskQueue),
+                ExplorerHealth: explorerHealth ?? new ExplorerHealthSnapshot(true, 1, false, 3.0)),
             ForegroundPid: foregroundPid,
             Processes: list,
             AppGroups: ProcessAggregator.GroupByApplication(list));

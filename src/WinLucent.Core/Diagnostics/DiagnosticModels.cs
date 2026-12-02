@@ -21,6 +21,10 @@ public enum DiagnosticRuleId
     MemorySwapPressure,
     MemoryHealthyCache,
     CommitLimitCritical,
+    DiskIoStutter,
+    HighIopsBackgroundStorm,
+    ExplorerUiBlocked,
+    FileSystemProbeSlow,
     SystemDriveSpaceLow,
     InsufficientSamples,
     NoAnomaly
@@ -43,7 +47,9 @@ public sealed record DiagnosticProcessEvidence(
     ulong PrivateWorkingSetBytes,
     nint MainWindowHandle,
     bool CanGracefulClose,
-    string? CloseBlockReason);
+    string? CloseBlockReason,
+    double AverageDiskBytesPerSec = 0,
+    double AverageIoOpsPerSec = 0);
 
 public sealed record DiagnosticFinding(
     DiagnosticRuleId RuleId,
@@ -62,7 +68,8 @@ public sealed record DiagnosticReport(
     int Valid1sSampleCount,
     bool NeedsLiveVerification,
     string? HistoricalSpikeNote,
-    IReadOnlyList<DiagnosticFinding> Findings);
+    IReadOnlyList<DiagnosticFinding> Findings,
+    Telemetry.FileSystemProbeResult? FileSystemProbe = null);
 
 public sealed record GracefulCloseResult(
     bool RequestSent,
